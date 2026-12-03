@@ -1,4 +1,4 @@
-"""终端界面小工具：分隔线、标题、配色、英文自动换行。
+"""终端界面小工具：分隔线、标题、配色、中英文混排对齐、英文自动换行。
 
 控制台颜色属于"锦上添花"的功能：Windows 旧版控制台不支持 ANSI 转义时，
 _enable_ansi() 会失败并被 try/except 吞掉，此时 color() 原样返回文本，
@@ -7,6 +7,7 @@ _enable_ansi() 会失败并被 try/except 吞掉，此时 color() 原样返回�
 
 import os
 import textwrap
+import unicodedata
 
 from constants import LINE_WIDTH
 
@@ -74,3 +75,16 @@ def wrap(text, indent="   ", width=LINE_WIDTH):
         subsequent_indent=indent,
         break_long_words=False,
     )
+
+
+def display_width(text):
+    """计算显示宽度：中文/全角字符占 2 格，英文占 1 格。"""
+    width = 0
+    for char in text:
+        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+    return width
+
+
+def pad(text, width):
+    """按显示宽度右侧补空格，让中英文混排的表格能对齐。"""
+    return text + " " * max(0, width - display_width(text))
