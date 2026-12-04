@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>英语对话练习 · English Talk Quest</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">ETQ</span>
+    <div class="brand-text">
+      <h1>英语对话练习</h1>
+      <p id="subtitle">English Talk Quest</p>
+    </div>
+  </div>
+  <button id="btn-help" class="icon-btn" aria-label="玩法说明">?</button>
+</header>
+
+<main id="app">
+
+  <!-- 首页：场景列表 -->
+  <section id="view-home" class="view">
+    <div class="hero">
+      <h2>在真实场景里练一句能说出口的话</h2>
+      <p>点单、值机、面试、看病…… 选一句回应，立刻知道好在哪、差在哪。</p>
+      <div class="hero-stats" id="hero-stats"></div>
+    </div>
+    <div class="section-title"><span>选择场景</span><span class="tip">通关线 60%</span></div>
+    <div id="scene-list" class="scene-list"><div class="skeleton"></div></div>
+  </section>
+
+  <!-- 游戏页 -->
+  <section id="view-game" class="view hidden">
+    <div class="game-head">
+      <button id="btn-quit" class="icon-btn" aria-label="退出本局">←</button>
+      <div class="progress"><div id="progress-bar"></div></div>
+      <div class="game-meta">
+        <span id="game-score">0 分</span>
+        <span id="game-lives">❤❤❤</span>
+      </div>
+    </div>
+    <div id="chat" class="chat"></div>
+    <div id="answer-area" class="answer"></div>
+  </section>
+
+  <!-- 结算页 -->
+  <section id="view-result" class="view hidden">
+    <div class="result-card">
+      <div class="result-stars" id="result-stars">★★★★★</div>
+      <div class="result-score"><span id="result-score">0</span><small id="result-full">/ 40</small></div>
+      <div class="result-rate" id="result-rate">得分率 0%</div>
+      <div class="result-rows" id="result-rows"></div>
+      <div class="result-actions">
+        <button id="btn-again" class="btn primary">再来一局</button>
+        <button id="btn-back" class="btn">换个场景</button>
+      </div>
+    </div>
+    <div class="result-review" id="result-review"></div>
+  </section>
+
+  <!-- 排行榜 -->
+  <section id="view-rank" class="view hidden">
+    <div class="section-title"><span>本机排行榜</span><span class="tip">按得分率取前 20</span></div>
+    <div id="rank-list" class="rank-list"></div>
+  </section>
+
+  <!-- 我的 -->
+  <section id="view-me" class="view hidden">
+    <div class="section-title"><span>我的进度</span></div>
+    <div id="me-stats" class="me-stats"></div>
+    <div class="section-title"><span>关于</span></div>
+    <div class="about">
+      <p>Web 版 v2.0 · 后端 FastAPI，前端原生 JS，离线题库来自 scenes.json。</p>
+      <p>数据保存在服务器端 <code>web/data</code> 目录，换设备用同一个浏览器 ID 即可继续。</p>
+      <p><a href="/docs" target="_blank" rel="noopener">查看 API 文档（Swagger）</a></p>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-view="home"><span>🎯</span>练习</button>
+  <button class="tab" data-view="rank"><span>🏆</span>排行</button>
+  <button class="tab" data-view="me"><span>👤</span>我的</button>
+</nav>
+
+<!-- 开始前的设置面板 -->
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-mask"></div>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <div>
+        <h3 id="sheet-title">咖啡馆点单</h3>
+        <p id="sheet-sub">At the Coffee Shop</p>
+      </div>
+      <button id="sheet-close" class="icon-btn">✕</button>
+    </div>
+    <p class="sheet-goal" id="sheet-goal"></p>
+    <div class="sheet-group">
+      <label>难度</label>
+      <div class="chips" id="chips-difficulty"></div>
+    </div>
+    <div class="sheet-group">
+      <label>模式</label>
+      <div class="chips" id="chips-mode">
+        <button class="chip active" data-mode="choice">选项模式</button>
+        <button class="chip" data-mode="typing">自由输入</button>
+      </div>
+    </div>
+    <button id="btn-start" class="btn primary block">开始练习</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
