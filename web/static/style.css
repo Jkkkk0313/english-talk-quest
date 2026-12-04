@@ -112,6 +112,17 @@ main { padding: 16px 16px 8px; }
 .scene-main { flex: 1; min-width: 0; }
 .scene-name { font-size: 15px; font-weight: 600; }
 .scene-name small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 12px; }
+.tag-ai {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  vertical-align: middle;
+  background: rgba(111, 91, 255, 0.25);
+  color: #b9adff;
+}
 .scene-meta { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
 .scene-best { font-size: 12px; color: var(--accent-2); white-space: nowrap; }
 .scene-best.dim { color: var(--muted); }
@@ -141,7 +152,7 @@ main { padding: 16px 16px 8px; }
   line-height: 1.55;
   animation: pop 0.22s ease;
 }
-@keyframes pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { transform: translateY(6px); } to { transform: none; } }
 
 .bubble.npc {
   align-self: flex-start;
@@ -373,6 +384,52 @@ main { padding: 16px 16px 8px; }
 .toast.hidden { display: none; }
 
 .hidden { display: none !important; }
+
+/* ---------------- AI 增强 ---------------- */
+.btn.ai {
+  margin-top: 10px;
+  background: linear-gradient(135deg, rgba(111, 91, 255, 0.22), rgba(53, 208, 165, 0.18));
+  border: 1px solid rgba(111, 91, 255, 0.55);
+}
+
+.ai-box {
+  margin-top: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: rgba(111, 91, 255, 0.12);
+  border: 1px solid rgba(111, 91, 255, 0.4);
+  font-size: 13px;
+  line-height: 1.65;
+  text-align: left;
+}
+.ai-box .ai-label { font-size: 11px; color: #a99bff; margin-bottom: 4px; }
+
+.ai-gen {
+  margin-top: 22px;
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px dashed rgba(111, 91, 255, 0.45);
+}
+.ai-gen-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+.ai-gen p { margin: 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+.text-input {
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: 14px;
+  font-family: inherit;
+}
+.text-input:focus { outline: none; border-color: var(--accent); }
+
+.ai-head-text { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.ai-head-text small { color: var(--muted); font-size: 12px; }
+
+#view-ai .typing-box { position: sticky; bottom: 10px; background: var(--bg); padding-top: 8px; }
 
 @media (min-width: 620px) {
   .scene-list { grid-template-columns: 1fr 1fr; }

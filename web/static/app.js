@@ -9,6 +9,9 @@ const state = {
   difficulty: '2',
   mode: 'choice',
   session: null,
+  sessionSceneId: '',
+  lastResult: null,
+  roleplay: { scene: null, messages: [] },
   busy: false,
 };
 
@@ -46,14 +49,19 @@ function toast(message) {
   toastTimer = setTimeout(() => node.classList.add('hidden'), 2400);
 }
 
+// 滚到页面底部，避免新消息被顶栏挡住
+function scrollToBottom() {
+  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+}
+
 function setView(name) {
-  ['home', 'game', 'result', 'rank', 'me'].forEach((view) => {
+  ['home', 'game', 'result', 'rank', 'me', 'ai'].forEach((view) => {
     $('view-' + view).classList.toggle('hidden', view !== name);
   });
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.view === name);
   });
-  document.querySelector('.tabbar').style.display = name === 'game' ? 'none' : 'flex';
+  document.querySelector('.tabbar').style.display = (name === 'game' || name === 'ai') ? 'none' : 'flex';
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -65,7 +73,7 @@ async function loadMeta() {
   $('hero-stats').innerHTML = [
     `<div><b>${state.meta.scene_count}</b>场景</div>`,
     `<div><b>${state.meta.turn_count}</b>轮对话</div>`,
-    `<div><b>${state.meta.ai_enabled ? '已开' : '预留'}</b>AI 点评</div>`,
+    `<div><b>${state.meta.ai_enabled ? '已开' : '未配'}</b>AI 点评</div>`,
   ].join('');
   renderDifficultyChips();
 }
@@ -98,7 +106,7 @@ async function loadScenes() {
     card.innerHTML = `
       <div class="scene-icon">${scene.unlocked ? scene.icon : '🔒'}</div>
       <div class="scene-main">
-        <div class="scene-name">${scene.name}<small>${scene.name_en}</small></div>
+        <div class="scene-name">${scene.name}${scene.ai ? '<span class="tag-ai">AI</span>' : ''}<small>${scene.name_en}</small></div>
         <div class="scene-meta">
           <span>${'★'.repeat(scene.level)}${'☆'.repeat(3 - scene.level)}</span>
           <span>${scene.turns} 轮</span>
@@ -141,6 +149,7 @@ async function startSession() {
       body: JSON.stringify({ scene_id: state.scene.id, difficulty: state.difficulty, mode: state.mode }),
     });
     state.session = data;
+    state.sessionSceneId = data.scene_id;
     closeSheet();
     $('chat').innerHTML = '';
     $('answer-area').innerHTML = '';
@@ -168,7 +177,7 @@ function addBubble(kind, text, who) {
   }
   node.appendChild(document.createTextNode(text));
   $('chat').appendChild(node);
-  node.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  scrollToBottom();
   return node;
 }
 
@@ -256,7 +265,7 @@ async function submitAnswer(payload) {
     }
     card.innerHTML = html;
     $('chat').appendChild(card);
-    card.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    scrollToBottom();
 
     state.session.score = total;
     if (data.result) {
@@ -282,6 +291,9 @@ async function submitAnswer(payload) {
 /* ---------------- 结算 ---------------- */
 
 function showResult(result) {
+  state.lastResult = result;
+  $('result-ai').classList.add('hidden');
+  $('result-ai').innerHTML = '';
   $('result-stars').textContent = '★'.repeat(result.stars) + '☆'.repeat(5 - result.stars);
   $('result-score').textContent = result.score;
   $('result-full').textContent = ` / ${result.max_score}`;
@@ -339,6 +351,128 @@ function refreshSideViews() {
   loadMe().catch(() => {});
 }
 
+/* ---------------- AI 增强 ---------------- */
+
+function aiOffHint() {
+  return '服务端没配大模型密钥，AI 功能自动关闭；离线练习和判分完全不受影响';
+}
+
+async function aiReview() {
+  if (!state.meta || !state.meta.ai_enabled) {
+    toast(aiOffHint());
+    return;
+  }
+  const records = (state.lastResult && state.lastResult.records) || [];
+  if (!records.length) return;
+  const weakest = records.reduce((sum, item) => (item.score < sum.score ? item : sum), records[0]);
+  const box = $('result-ai');
+  box.classList.remove('hidden');
+  box.innerHTML = '<div class="ai-label">AI 助教 · 正在看你的回答</div>稍等，正在生成点评……';
+
+  try {
+    const data = await api('/api/ai/review', {
+      method: 'POST',
+      body: JSON.stringify({
+        scene_id: state.sessionSceneId,
+        npc_line: weakest.npc,
+        answer: weakest.answer,
+        reference: weakest.best,
+      }),
+    });
+    box.innerHTML = `<div class="ai-label">AI 助教 · 第 ${weakest.turn} 轮点评（这局最低分的一句）</div>${data.review}`;
+  } catch (error) {
+    box.innerHTML = `<div class="ai-label">AI 助教</div>${error.message}`;
+  }
+}
+
+function addAiBubble(kind, text, who) {
+  const node = document.createElement('div');
+  node.className = 'bubble ' + kind;
+  if (who) {
+    const label = document.createElement('div');
+    label.className = 'who';
+    label.textContent = who;
+    node.appendChild(label);
+  }
+  node.appendChild(document.createTextNode(text));
+  $('ai-chat').appendChild(node);
+  scrollToBottom();
+  return node;
+}
+
+function openRoleplay(scene) {
+  if (!state.meta || !state.meta.ai_enabled) {
+    toast(aiOffHint());
+    return;
+  }
+  state.roleplay = { scene, messages: [] };
+  closeSheet();
+  $('ai-scene-name').textContent = scene.name;
+  $('ai-scene-npc').textContent = `AI 扮演 ${scene.npc} · 开放式对话，不计分`;
+  $('ai-chat').innerHTML = '';
+  $('ai-input').value = '';
+  setView('ai');
+  sendRoleplay('');
+}
+
+async function sendRoleplay(text) {
+  const roleplay = state.roleplay;
+  if (!roleplay.scene) return;
+  text = (text || '').trim();
+  if (text) {
+    addAiBubble('me', text);
+    roleplay.messages.push({ role: 'user', content: text });
+  }
+  const thinking = addAiBubble('sys', '对方正在打字…');
+
+  try {
+    const data = await api('/api/ai/roleplay', {
+      method: 'POST',
+      body: JSON.stringify({
+        scene_id: roleplay.scene.id,
+        messages: roleplay.messages.length ? roleplay.messages : [{ role: 'user', content: 'Please start the conversation in character.' }],
+      }),
+    });
+    thinking.remove();
+    roleplay.messages.push({ role: 'assistant', content: data.reply });
+    addAiBubble('npc', data.reply, roleplay.scene.npc);
+  } catch (error) {
+    thinking.remove();
+    addAiBubble('sys', error.message);
+  }
+}
+
+async function generateScene() {
+  if (!state.meta || !state.meta.ai_enabled) {
+    toast(aiOffHint());
+    return;
+  }
+  const input = $('ai-theme');
+  const theme = input.value.trim();
+  if (!theme) {
+    toast('先写一个想练的主题');
+    return;
+  }
+  const button = $('btn-ai-scene');
+  button.disabled = true;
+  button.textContent = '生成中…';
+
+  try {
+    const data = await api('/api/ai/scene', {
+      method: 'POST',
+      body: JSON.stringify({ theme, level: 2 }),
+    });
+    input.value = '';
+    toast(`已生成「${data.scene.name}」，${data.scene.turns} 轮，可以直接开练`);
+    await loadScenes();
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = '生成';
+  }
+}
+
 /* ---------------- 事件绑定 ---------------- */
 
 function bindEvents() {
@@ -384,6 +518,38 @@ function bindEvents() {
   $('btn-help').onclick = () => {
     toast('选一个场景 → 选难度 → 每轮挑一句最合适的回应，60% 通关并解锁下一关');
   };
+
+  // AI 增强入口
+  $('btn-ai-review').onclick = aiReview;
+  $('btn-ai-chat').onclick = () => {
+    if (state.scene) openRoleplay(state.scene);
+  };
+  $('btn-ai-scene').onclick = generateScene;
+  $('ai-theme').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      generateScene();
+    }
+  });
+  $('btn-ai-back').onclick = () => {
+    state.roleplay = { scene: null, messages: [] };
+    setView('home');
+    refreshSideViews();
+  };
+  const sendAi = () => {
+    const input = $('ai-input');
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    sendRoleplay(text);
+  };
+  $('btn-ai-send').onclick = sendAi;
+  $('ai-input').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      sendAi();
+    }
+  });
 }
 
 /* ---------------- 启动 ---------------- */

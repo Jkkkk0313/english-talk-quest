@@ -9,12 +9,11 @@
 
 import json
 import os
+import re
 import secrets
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -31,27 +30,28 @@ for path in (ROOT, HERE):
         sys.path.insert(0, str(path))
 
 import constants  # noqa: E402
+import content  # noqa: E402
 import grammar  # noqa: E402
 import game_core  # noqa: E402
+import ai_client  # noqa: E402
 
-WEB_VERSION = "2.0.0"
+WEB_VERSION = "2.1.0"
 SCENES_FILE = Path(os.environ.get("SCENES_FILE", ROOT / "scenes.json"))
 DATA_DIR = Path(os.environ.get("DATA_DIR", Path(__file__).resolve().parent / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 PROGRESS_FILE = DATA_DIR / "progress.json"
 LEADERBOARD_FILE = DATA_DIR / "leaderboard.json"
+AI_SCENES_FILE = DATA_DIR / "ai_scenes.json"
 SESSION_TTL = 2 * 3600          # 会话保留 2 小时
 LEADERBOARD_SIZE = 20
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
-ARK_KEY = os.environ.get("ARK_API_KEY", "")
-ARK_MODEL = os.environ.get("ARK_MODEL", "doubao-seed-1-6-250615")
-ARK_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+AI_LIMIT_PER_HOUR = int(os.environ.get("AI_LIMIT_PER_HOUR", "40"))
 
-app = FastAPI(title="英语对话练习游戏 API", version=WEB_VERSION, description="场景对话练习的 REST 接口，AI 相关接口为预留增强位。")
+app = FastAPI(title="英语对话练习游戏 API", version=WEB_VERSION, description="场景对话练习的 REST 接口，含大模型点评、角色扮演与场景生成。")
 app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"), name="static")
 
 _lock = threading.Lock()
 _sessions = {}
+_ai_hits = {}
 
 
 # ---------------------------------------------------------------- 数据加载
@@ -86,6 +86,24 @@ def write_json(path, data):
     with open(temp, "w", encoding="utf-8") as file:
         json.dump(data, file, ensure_ascii=False, indent=2)
     temp.replace(path)
+
+
+def merge_ai_scenes():
+    """把大模型生成的场景并入题库。AI 场景默认解锁，生成后立刻能玩。"""
+    saved = read_json(AI_SCENES_FILE, [])
+    if not isinstance(saved, list):
+        return
+    for scene in saved:
+        if not isinstance(scene, dict) or scene.get("id") in SCENE_INDEX:
+            continue
+        if not content._valid_scene(scene):
+            continue
+        scene["ai"] = True
+        SCENES.append(scene)
+        SCENE_INDEX[scene["id"]] = scene
+
+
+merge_ai_scenes()
 
 
 def default_progress():
@@ -165,7 +183,8 @@ def scene_brief(scene, progress):
         "turns": len(scene["turns"]),
         "best": best,
         "full": full,
-        "unlocked": scene["id"] in progress["unlocked"],
+        "ai": bool(scene.get("ai")),
+        "unlocked": scene["id"] in progress["unlocked"] or bool(scene.get("ai")),
     }
 
 
@@ -278,7 +297,8 @@ def meta():
         "version": WEB_VERSION,
         "scene_count": len(SCENES),
         "turn_count": sum(len(scene["turns"]) for scene in SCENES),
-        "ai_enabled": bool(ARK_KEY),
+        "ai_enabled": ai_client.available(),
+        "ai_limit": AI_LIMIT_PER_HOUR,
         "difficulties": [
             {
                 "key": key,
@@ -308,7 +328,7 @@ def create_session(body: SessionRequest, x_player_id: str = Header(default="")):
     if not scene:
         raise HTTPException(status_code=404, detail="场景不存在")
     progress = get_progress(x_player_id)
-    if scene["id"] not in progress["unlocked"]:
+    if scene["id"] not in progress["unlocked"] and not scene.get("ai"):
         raise HTTPException(status_code=403, detail="该场景尚未解锁，先把前一关练到 60%")
 
     config = game_core.difficulty_config(body.difficulty)
@@ -430,82 +450,83 @@ def leaderboard():
     return {"entries": entries if isinstance(entries, list) else []}
 
 
-# ---------------------------------------------------------------- AI 预留接口
+# ---------------------------------------------------------------- 大模型增强
 
 
-def ai_guard(admin_token):
-    """AI 接口的统一保护：既要配置密钥，也要管理口令，避免被白嫖。"""
-    if not ARK_KEY:
-        raise HTTPException(status_code=503, detail="服务端未配置 ARK_API_KEY，AI 功能暂不可用")
-    if ADMIN_TOKEN and admin_token != ADMIN_TOKEN:
-        raise HTTPException(status_code=401, detail="X-Admin-Token 不正确")
-
-
-def call_ark(messages, temperature=0.7, max_tokens=500):
-    payload = {"model": ARK_MODEL, "messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-    request = urllib.request.Request(
-        ARK_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {ARK_KEY}"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=25) as response:
-            data = json.loads(response.read().decode("utf-8"))
-        return data["choices"][0]["message"]["content"].strip()
-    except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as error:
-        raise HTTPException(status_code=502, detail=f"上游模型调用失败：{error}")
+def ai_ready(player_id):
+    """AI 接口的统一守卫：没配密钥直接 503，配了就按玩家限流。"""
+    if not ai_client.available():
+        raise HTTPException(status_code=503, detail="服务端没有配置大模型密钥，AI 功能暂不可用，离线练习不受影响")
+    now = time.time()
+    hits = [stamp for stamp in _ai_hits.get(player_id, []) if now - stamp < 3600]
+    if len(hits) >= AI_LIMIT_PER_HOUR:
+        raise HTTPException(status_code=429, detail=f"AI 调用超过每小时 {AI_LIMIT_PER_HOUR} 次，歇一会儿再试")
+    hits.append(now)
+    _ai_hits[player_id] = hits
 
 
 @app.post("/api/ai/review")
-def ai_review(body: AiReviewRequest, x_admin_token: str = Header(default="")):
-    ai_guard(x_admin_token)
-    system = (
-        "你是中国大学英语口语课的助教。用中文点评学生的英文回答，80 字以内，"
-        "先表扬一个具体优点，再给一条可执行建议，最后给一句更地道的表达，不要用 Markdown。"
-    )
-    user = f"场景：{body.scene_id}\n对方说：{body.npc_line}\n学生回答：{body.answer}\n参考说法：{body.reference}"
-    return {"review": call_ark([{"role": "system", "content": system}, {"role": "user", "content": user}])}
+def ai_review(body: AiReviewRequest, x_player_id: str = Header(default="")):
+    require_player(x_player_id)
+    ai_ready(x_player_id)
+    scene = SCENE_INDEX.get(body.scene_id)
+    try:
+        text = ai_client.review(scene["name"] if scene else "英语对话", body.npc_line, body.answer, body.reference)
+    except ai_client.AiError as error:
+        raise HTTPException(status_code=502, detail=f"大模型调用失败：{error}")
+    return {"review": text}
 
 
 @app.post("/api/ai/roleplay")
-def ai_roleplay(body: AiRoleplayRequest, x_admin_token: str = Header(default="")):
-    ai_guard(x_admin_token)
+def ai_roleplay(body: AiRoleplayRequest, x_player_id: str = Header(default="")):
+    require_player(x_player_id)
+    ai_ready(x_player_id)
     scene = SCENE_INDEX.get(body.scene_id)
     if not scene:
         raise HTTPException(status_code=404, detail="场景不存在")
-    system = (
-        f"You are {scene['npc']} in this situation: {scene['setting']}. "
-        f"The user is practising English conversation. Reply in English, at most two sentences, "
-        f"stay in character, and end with a question. Scene goal: {scene['goal']}"
-    )
-    messages = [{"role": "system", "content": system}] + body.messages[-10:]
-    return {"reply": call_ark(messages, temperature=0.8, max_tokens=220)}
+    history = [
+        {"role": item.get("role"), "content": str(item.get("content", ""))[:500]}
+        for item in body.messages[-10:]
+        if isinstance(item, dict) and item.get("role") in ("user", "assistant")
+    ]
+    try:
+        reply = ai_client.roleplay(scene, history)
+    except ai_client.AiError as error:
+        raise HTTPException(status_code=502, detail=f"大模型调用失败：{error}")
+    return {"reply": reply}
 
 
 @app.post("/api/ai/scene")
-def ai_scene(body: AiSceneRequest, x_admin_token: str = Header(default="")):
-    ai_guard(x_admin_token)
-    system = (
-        "你是英语口语教材编写者。只输出 JSON：{\"id\":\"英文标识\",\"name\":\"中文名\",\"name_en\":\"英文名\","
-        "\"icon\":\"一个 emoji\",\"level\":难度,\"setting\":\"中文情境\",\"goal\":\"中文目标\",\"npc\":\"NPC 身份\","
-        "\"turns\":[{\"npc\":\"英文台词\",\"hint\":\"中文提示\",\"keywords\":[\"词\"],\"options\":[{\"text\":\"英文回应\","
-        "\"score\":10,\"comment\":\"中文点评\"}]}]}。3 轮对话，每轮 4 个选项，分值 10/7/3/0。"
-    )
-    raw = call_ark([{"role": "system", "content": system}, {"role": "user", "content": f"主题：{body.theme}，难度：{body.level}"}], 0.9, 1600)
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.strip("`")
-        if text.lower().startswith("json"):
-            text = text[4:]
-    start, end = text.find("{"), text.rfind("}")
-    if start == -1 or end == -1:
-        raise HTTPException(status_code=502, detail="模型返回的不是合法 JSON")
+def ai_scene(body: AiSceneRequest, x_player_id: str = Header(default="")):
+    require_player(x_player_id)
+    ai_ready(x_player_id)
+    theme = body.theme.strip()
+    if not theme:
+        raise HTTPException(status_code=400, detail="请先写一个主题，比如“在药店买感冒药”")
     try:
-        scene = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as error:
-        raise HTTPException(status_code=502, detail=f"场景解析失败：{error}")
-    return {"scene": scene}
+        scene = ai_client.generate_scene(theme, body.level)
+    except ai_client.AiError as error:
+        raise HTTPException(status_code=502, detail=f"场景生成失败：{error}")
+
+    # 模型爱给重复 id，这里统一去重，避免覆盖已有场景
+    base = re.sub(r"[^a-z0-9]+", "-", str(scene.get("id", "")).lower()).strip("-") or "ai-scene"
+    scene_id, suffix = base, 2
+    while scene_id in SCENE_INDEX:
+        scene_id = f"{base}-{suffix}"
+        suffix += 1
+    scene["id"] = scene_id
+    scene["ai"] = True
+    scene["theme"] = theme
+
+    saved = read_json(AI_SCENES_FILE, [])
+    if not isinstance(saved, list):
+        saved = []
+    saved.append(scene)
+    write_json(AI_SCENES_FILE, saved)
+
+    SCENES.append(scene)
+    SCENE_INDEX[scene_id] = scene
+    return {"scene": scene_brief(scene, get_progress(x_player_id))}
 
 
 @app.exception_handler(404)

@@ -31,6 +31,15 @@
     </div>
     <div class="section-title"><span>选择场景</span><span class="tip">通关线 60%</span></div>
     <div id="scene-list" class="scene-list"><div class="skeleton"></div></div>
+
+    <div class="ai-gen">
+      <div class="ai-gen-title">🤖 AI 生成新场景</div>
+      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库，随时能玩。</p>
+      <div class="typing-box">
+        <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
+        <button id="btn-ai-scene" class="btn ai">生成</button>
+      </div>
+    </div>
   </section>
 
   <!-- 游戏页 -->
@@ -58,8 +67,26 @@
         <button id="btn-again" class="btn primary">再来一局</button>
         <button id="btn-back" class="btn">换个场景</button>
       </div>
+      <button id="btn-ai-review" class="btn ai block">🤖 让 AI 点评这一局</button>
+      <div id="result-ai" class="ai-box hidden"></div>
     </div>
     <div class="result-review" id="result-review"></div>
+  </section>
+
+  <!-- AI 自由对话 -->
+  <section id="view-ai" class="view hidden">
+    <div class="game-head">
+      <button id="btn-ai-back" class="icon-btn" aria-label="返回">←</button>
+      <div class="ai-head-text">
+        <b id="ai-scene-name">自由对话</b>
+        <small id="ai-scene-npc"></small>
+      </div>
+    </div>
+    <div id="ai-chat" class="chat"></div>
+    <div class="typing-box">
+      <textarea id="ai-input" rows="2" placeholder="用英文说一句，AI 会以角色身份接话"></textarea>
+      <button id="btn-ai-send" class="btn primary">发送</button>
+    </div>
   </section>
 
   <!-- 排行榜 -->
@@ -100,6 +127,7 @@
       <button id="sheet-close" class="icon-btn">✕</button>
     </div>
     <p class="sheet-goal" id="sheet-goal"></p>
+    <button id="btn-ai-chat" class="btn ai block">🤖 和 NPC 自由聊（AI 扮演）</button>
     <div class="sheet-group">
       <label>难度</label>
       <div class="chips" id="chips-difficulty"></div>
