@@ -1,8 +1,8 @@
 {
   "meta": {
     "app": "英语对话练习游戏",
-    "data_version": "1.0",
-    "note": "场景与台词全部离线存储，新增场景只需在此文件追加一个对象，无需改代码。"
+    "data_version": "1.1",
+    "note": "场景与台词全部离线存储，新增场景只需在此文件追加一个对象，无需改代码；解锁顺序按难度递增排列。"
   },
   "scenes": [
     {
@@ -18,146 +18,240 @@
         {
           "npc": "Good morning! Welcome to Bean There. What can I get for you today?",
           "hint": "点单时用 I'd like ... 比 I want ... 礼貌得多，后面直接跟名词。",
-          "keywords": ["latte", "like", "please", "medium"],
+          "keywords": [
+            "latte",
+            "like",
+            "please",
+            "medium"
+          ],
           "options": [
-            {"text": "Good morning! I'd like a medium latte, please.", "score": 10, "comment": "点单三件套齐全：问候 + I'd like + please，语气自然又有礼貌。"},
-            {"text": "I want a coffee.", "score": 7, "comment": "能听懂，但 I want 略显生硬，也没说清要哪种咖啡。"},
-            {"text": "Give me one latte now.", "score": 3, "comment": "祈使句在服务场景偏命令式，容易显得不客气。"},
-            {"text": "Yes, thank you.", "score": 0, "comment": "答非所问：对方在问你要点什么，你并没有下单。"}
+            {
+              "text": "Good morning! I'd like a medium latte, please.",
+              "score": 10,
+              "comment": "点单三件套齐全：问候 + I'd like + please，语气自然又有礼貌。"
+            },
+            {
+              "text": "I want a coffee.",
+              "score": 7,
+              "comment": "能听懂，但 I want 略显生硬，也没说清要哪种咖啡。"
+            },
+            {
+              "text": "Give me one latte now.",
+              "score": 3,
+              "comment": "祈使句在服务场景偏命令式，容易显得不客气。"
+            },
+            {
+              "text": "Yes, thank you.",
+              "score": 0,
+              "comment": "答非所问：对方在问你要点什么，你并没有下单。"
+            }
           ]
         },
         {
           "npc": "Sure, one medium latte. Would you like that hot or iced?",
           "hint": "二选一问句用 hot / iced 直接回答即可，也可以补一句原因。",
-          "keywords": ["hot", "iced", "please", "cold"],
+          "keywords": [
+            "hot",
+            "iced",
+            "please",
+            "cold"
+          ],
           "options": [
-            {"text": "Hot, please. It's a bit chilly this morning.", "score": 10, "comment": "先给答案再补一句理由，是很自然的日常寒暄。"},
-            {"text": "Hot.", "score": 7, "comment": "信息准确，只是少了 please，听起来略短促。"},
-            {"text": "Yes, I like it.", "score": 3, "comment": "没回答 hot 还是 iced，对方无法确定。"},
-            {"text": "No, thanks.", "score": 0, "comment": "这是二选一问题，No 会让对话卡住。"}
+            {
+              "text": "Hot, please. It's a bit chilly this morning.",
+              "score": 10,
+              "comment": "先给答案再补一句理由，是很自然的日常寒暄。"
+            },
+            {
+              "text": "Hot.",
+              "score": 7,
+              "comment": "信息准确，只是少了 please，听起来略短促。"
+            },
+            {
+              "text": "Yes, I like it.",
+              "score": 3,
+              "comment": "没回答 hot 还是 iced，对方无法确定。"
+            },
+            {
+              "text": "No, thanks.",
+              "score": 0,
+              "comment": "这是二选一问题，No 会让对话卡住。"
+            }
           ]
         },
         {
           "npc": "Got it. Anything else? We also have fresh croissants today.",
           "hint": "要加购就用 Could I also get ...；不要就说 No, that's all。",
-          "keywords": ["that's all", "no", "croissant", "thanks", "also"],
+          "keywords": [
+            "that's all",
+            "no",
+            "croissant",
+            "thanks",
+            "also"
+          ],
           "options": [
-            {"text": "That's all, thanks. How much is it?", "score": 10, "comment": "干脆结束点单并主动问价格，把话语权交回对方，非常顺畅。"},
-            {"text": "No. How much?", "score": 7, "comment": "意思到了，但连用两个短句略显生硬，加 please 更自然。"},
-            {"text": "I don't want anything.", "score": 3, "comment": "I don't want 否定意味偏重，容易被理解为不耐烦。"},
-            {"text": "Croissant is a kind of bread.", "score": 0, "comment": "在陈述常识，没有回应对方的推销。"}
+            {
+              "text": "That's all, thanks. How much is it?",
+              "score": 10,
+              "comment": "干脆结束点单并主动问价格，把话语权交回对方，非常顺畅。"
+            },
+            {
+              "text": "No. How much?",
+              "score": 7,
+              "comment": "意思到了，但连用两个短句略显生硬，加 please 更自然。"
+            },
+            {
+              "text": "I don't want anything.",
+              "score": 3,
+              "comment": "I don't want 否定意味偏重，容易被理解为不耐烦。"
+            },
+            {
+              "text": "Croissant is a kind of bread.",
+              "score": 0,
+              "comment": "在陈述常识，没有回应对方的推销。"
+            }
           ]
         },
         {
           "npc": "That'll be four fifty. Cash or card?",
           "hint": "付款回答 + 一句客套收尾，是咖啡店对话最常见的结束方式。",
-          "keywords": ["card", "cash", "here", "thanks"],
+          "keywords": [
+            "card",
+            "cash",
+            "here",
+            "thanks"
+          ],
           "options": [
-            {"text": "Card, please. Here you go.", "score": 10, "comment": "简洁准确，Here you go 是递卡时的固定说法。"},
-            {"text": "I will use card.", "score": 7, "comment": "语法没大问题，但母语者更常说 By card 或 Card, please。"},
-            {"text": "Money.", "score": 3, "comment": "单个名词无法说明支付方式，对方还得再问一遍。"},
-            {"text": "Four fifty is too expensive.", "score": 0, "comment": "突然议价在连锁咖啡店不合适，也偏离了当前对话目标。"}
+            {
+              "text": "Card, please. Here you go.",
+              "score": 10,
+              "comment": "简洁准确，Here you go 是递卡时的固定说法。"
+            },
+            {
+              "text": "I will use card.",
+              "score": 7,
+              "comment": "语法没大问题，但母语者更常说 By card 或 Card, please。"
+            },
+            {
+              "text": "Money.",
+              "score": 3,
+              "comment": "单个名词无法说明支付方式，对方还得再问一遍。"
+            },
+            {
+              "text": "Four fifty is too expensive.",
+              "score": 0,
+              "comment": "突然议价在连锁咖啡店不合适，也偏离了当前对话目标。"
+            }
           ]
         }
       ]
     },
     {
-      "id": "airport",
-      "name": "机场值机",
-      "name_en": "At the Check-in Counter",
-      "icon": "✈",
-      "level": 2,
-      "setting": "起飞前两小时，你拖着行李来到值机柜台，后面还排着队。",
-      "goal": "出示证件、托运行李、选座位，并确认登机口与登机时间。",
-      "npc": "Check-in Agent",
+      "id": "campus",
+      "name": "社团招新",
+      "name_en": "Joining a Club",
+      "icon": "🎓",
+      "level": 1,
+      "setting": "开学第一周，教学楼下摆满了社团摊位，编程社的学长主动叫住了你。",
+      "goal": "回应招新邀请、介绍自己的编程基础，并问出一个有价值的问题。",
+      "npc": "Club Member",
       "turns": [
         {
-          "npc": "Good afternoon. May I see your passport and ticket, please?",
-          "hint": "递东西时用 Here you are / Here it is，比 Give you 自然。",
-          "keywords": ["here", "passport", "sure", "of course"],
+          "npc": "Hey! Are you interested in joining the coding club?",
+          "hint": "接受邀请后紧跟一句提问，对话才推得动：What do you usually do?",
+          "keywords": [
+            "interested",
+            "yes",
+            "what",
+            "join"
+          ],
           "options": [
-            {"text": "Of course. Here's my passport and the ticket.", "score": 10, "comment": "先答应再递物，Here's ... 是递东西的地道说法。"},
-            {"text": "Here you are.", "score": 7, "comment": "可以沟通，但没说明递的是护照还是机票，略显含糊。"},
-            {"text": "Take it.", "score": 3, "comment": "祈使句偏命令，服务场景中不够礼貌。"},
-            {"text": "Yes, I have a passport.", "score": 0, "comment": "只是陈述事实，没有把证件递过去，流程无法继续。"}
+            {
+              "text": "Yeah, I am. What do you usually do at your meetings?",
+              "score": 10,
+              "comment": "先表态再提问，既能继续对话，也能判断社团是否适合自己。"
+            },
+            {
+              "text": "Yes, I am interested.",
+              "score": 7,
+              "comment": "态度明确，但没有提问，话题容易冷场。"
+            },
+            {
+              "text": "How much money can I get from this club?",
+              "score": 3,
+              "comment": "第一句就问收益，容易给学长留下功利的印象。"
+            },
+            {
+              "text": "I don't like computers at all.",
+              "score": 0,
+              "comment": "对方在招编程社成员，这句直接否定了前提，对话没法继续。"
+            }
           ]
         },
         {
-          "npc": "Thank you. How many bags are you checking in today?",
-          "hint": "回答数量用 one / two + 名词，再补一句随身行李会更清楚。",
-          "keywords": ["one", "two", "bag", "suitcase", "check"],
+          "npc": "Cool. We meet every Thursday evening. Do you have any programming experience?",
+          "hint": "回答经验要给证据：I've built two small Python projects。",
+          "keywords": [
+            "python",
+            "project",
+            "little",
+            "experience",
+            "learn"
+          ],
           "options": [
-            {"text": "Just one suitcase, and this backpack is my carry-on.", "score": 10, "comment": "数量 + 行李类型 + 随身说明，一次把信息说全，柜台效率最高。"},
-            {"text": "One bag.", "score": 7, "comment": "信息正确，但没有区分托运与随身，可能被再问一次。"},
-            {"text": "A lot of things.", "score": 3, "comment": "A lot of 无法换算成件数，柜台人员无法计费。"},
-            {"text": "I don't know, maybe.", "score": 0, "comment": "托运件数必须明确，含糊回答会卡住整个值机流程。"}
+            {
+              "text": "A little. I've built two small Python projects for my course.",
+              "score": 10,
+              "comment": "用具体项目说明水平，比空说自己 experienced 可信得多。"
+            },
+            {
+              "text": "Yes, I know Python.",
+              "score": 7,
+              "comment": "信息到位，但没说明掌握到什么程度。"
+            },
+            {
+              "text": "Experience is very important.",
+              "score": 3,
+              "comment": "在评论经验的重要性，没有回答自己有没有经验。"
+            },
+            {
+              "text": "Thursday is my favourite day of the week.",
+              "score": 0,
+              "comment": "答非所问，学长只能再问一次。"
+            }
           ]
         },
         {
-          "npc": "Alright. Would you prefer a window or an aisle seat?",
-          "hint": "window seat 靠窗、aisle seat 靠过道；aisle 读 /aɪl/，s 不发音。",
-          "keywords": ["window", "aisle", "seat", "please"],
+          "npc": "Great, we could use someone like you. Anything you'd like to know about us?",
+          "hint": "问项目、问时间投入，比问人数更能体现你在认真考虑加入。",
+          "keywords": [
+            "project",
+            "what",
+            "working on",
+            "time",
+            "know"
+          ],
           "options": [
-            {"text": "An aisle seat, please. I like to stretch my legs.", "score": 10, "comment": "回答 + 理由，同时把冠词 an 用对了，是很标准的应答。"},
-            {"text": "Window.", "score": 7, "comment": "能听懂，但只说一个词，礼貌度不足。"},
-            {"text": "Any seat is fine, I don't care.", "score": 3, "comment": "I don't care 容易被听成不在乎、不耐烦。"},
-            {"text": "Yes, please.", "score": 0, "comment": "这是选择疑问句，Yes 无法说明要哪种座位。"}
-          ]
-        },
-        {
-          "npc": "Here's your boarding pass. Gate B12, boarding at 3:20. Any questions?",
-          "hint": "确认信息用 Just to confirm ...；没问题就说 That's all, thank you。",
-          "keywords": ["gate", "confirm", "thank", "no", "boarding"],
-          "options": [
-            {"text": "Just to confirm, gate B12 at 3:20, right?", "score": 10, "comment": "复述关键信息做确认，是机场、酒店等场景最实用的沟通技巧。"},
-            {"text": "Okay, thank you.", "score": 7, "comment": "礼貌收尾，但没有确认登机口，信息只能靠自己记住。"},
-            {"text": "Where is my plane?", "score": 3, "comment": "问题太大，对方已经告诉你登机口，再问会重复流程。"},
-            {"text": "What is boarding?", "score": 0, "comment": "关键词没抓住，登机时间已经给过了。"}
-          ]
-        }
-      ]
-    },
-    {
-      "id": "hotel",
-      "name": "酒店入住",
-      "name_en": "Hotel Check-in",
-      "icon": "🏨",
-      "level": 2,
-      "setting": "晚上九点，你拖着行李走进预订好的酒店大堂，前台只有一位接待员。",
-      "goal": "办理入住、报姓名与预订信息、确认早餐时间与退房时间。",
-      "npc": "Receptionist",
-      "turns": [
-        {
-          "npc": "Good evening. Welcome to the Riverside Hotel. Do you have a reservation?",
-          "hint": "有预订就说 I have a reservation under the name ...，under the name 是固定搭配。",
-          "keywords": ["reservation", "booking", "name", "yes", "under"],
-          "options": [
-            {"text": "Yes, I have a reservation under the name Jiang Kai.", "score": 10, "comment": "直接给出关键信息，前台可以立刻查单，效率最高。"},
-            {"text": "Yes, I booked a room.", "score": 7, "comment": "方向正确，但没报姓名，前台还得追问。"},
-            {"text": "I want a room.", "score": 3, "comment": "听起来像临时要房，与你已有的预订不一致。"},
-            {"text": "The hotel is very beautiful.", "score": 0, "comment": "在夸酒店，没有回答是否有预订。"}
-          ]
-        },
-        {
-          "npc": "Got it. May I have your ID and a credit card for incidentals?",
-          "hint": "incidentals 指押金/杂费；回答用 Sure, here you are 即可。",
-          "keywords": ["sure", "here", "card", "id"],
-          "options": [
-            {"text": "Sure, here's my ID and my card.", "score": 10, "comment": "应答 + 递物，一句话把两样东西交代清楚。"},
-            {"text": "Here you are.", "score": 7, "comment": "动作对，但没说清递的是什么，前台要自己分辨。"},
-            {"text": "Why do you need my card?", "score": 3, "comment": "质疑合理，但语气偏冲；更礼貌的说法是 Could you explain what it's for?"},
-            {"text": "I don't have a credit card.", "score": 0, "comment": "如果确实没有，应询问能否用现金或借记卡，直接拒绝会让入住中断。"}
-          ]
-        },
-        {
-          "npc": "Thank you. You're in room 508, fifth floor. Breakfast is 7 to 10. Anything else?",
-          "hint": "补问信息用 Could you tell me ...；退房时间用 check-out time。",
-          "keywords": ["check-out", "breakfast", "wifi", "time", "thank"],
-          "options": [
-            {"text": "Could you tell me the check-out time and the Wi-Fi password?", "score": 10, "comment": "一次问两件最实用的事，Could you tell me 也是礼貌的请求句式。"},
-            {"text": "What time is breakfast?", "score": 7, "comment": "问得对，但对方刚说过 7 点到 10 点，重复提问会显得没听清。"},
-            {"text": "Where is the room?", "score": 3, "comment": "房号已给出，更好的问法是 How do I get to the fifth floor?"},
-            {"text": "Nothing. Good night.", "score": 0, "comment": "还没拿到房卡就道别，流程没走完。"}
+            {
+              "text": "Yes, what kind of projects is the club working on right now?",
+              "score": 10,
+              "comment": "问正在做的项目，既显得认真，也能立刻判断自己能不能上手。"
+            },
+            {
+              "text": "No, that's all. Thank you.",
+              "score": 7,
+              "comment": "礼貌收尾，但错过了了解社团的机会。"
+            },
+            {
+              "text": "Can I join without doing anything?",
+              "score": 3,
+              "comment": "听起来只想挂名，容易让学长犹豫。"
+            },
+            {
+              "text": "Okay, goodbye.",
+              "score": 0,
+              "comment": "没有回应对方的问题就离开，交流突然中断。"
+            }
           ]
         }
       ]
@@ -175,34 +269,461 @@
         {
           "npc": "You look a bit lost. Is everything all right?",
           "hint": "打断别人先用 Excuse me，再说明需求，比直接问路更礼貌。",
-          "keywords": ["excuse me", "museum", "how", "could", "lost"],
+          "keywords": [
+            "excuse me",
+            "museum",
+            "how",
+            "could",
+            "lost"
+          ],
           "options": [
-            {"text": "Excuse me, could you tell me how to get to the museum?", "score": 10, "comment": "Excuse me + could you tell me 是问路的标准礼貌开场。"},
-            {"text": "Where is museum?", "score": 7, "comment": "能听懂，但漏了冠词 the，语气也偏直接。"},
-            {"text": "Take me to the museum.", "score": 3, "comment": "对陌生人用祈使句，像在下命令。"},
-            {"text": "My phone is dead.", "score": 0, "comment": "对方问你是否需要帮助，你只说了手机没电，没有提出请求。"}
+            {
+              "text": "Excuse me, could you tell me how to get to the museum?",
+              "score": 10,
+              "comment": "Excuse me + could you tell me 是问路的标准礼貌开场。"
+            },
+            {
+              "text": "Where is museum?",
+              "score": 7,
+              "comment": "能听懂，但漏了冠词 the，语气也偏直接。"
+            },
+            {
+              "text": "Take me to the museum.",
+              "score": 3,
+              "comment": "对陌生人用祈使句，像在下命令。"
+            },
+            {
+              "text": "My phone is dead.",
+              "score": 0,
+              "comment": "对方问你是否需要帮助，你只说了手机没电，没有提出请求。"
+            }
           ]
         },
         {
           "npc": "The museum? Go straight for two blocks, then turn left at the bank. You can't miss it.",
           "hint": "复述路线是听懂的关键：So, straight and then left at the bank?",
-          "keywords": ["straight", "left", "bank", "so", "blocks"],
+          "keywords": [
+            "straight",
+            "left",
+            "bank",
+            "so",
+            "blocks"
+          ],
           "options": [
-            {"text": "So straight for two blocks, then left at the bank. Got it.", "score": 10, "comment": "复述路线确认理解，走错路的概率大幅下降。"},
-            {"text": "Okay, thank you.", "score": 7, "comment": "礼貌，但没复述；一旦听漏就要再找一次。"},
-            {"text": "Left at the bank? Which bank?", "score": 3, "comment": "追问本身没问题，但漏掉了前面的两个街区，信息不完整。"},
-            {"text": "I don't understand English.", "score": 0, "comment": "与前面用英语问路自相矛盾，对话无法继续。"}
+            {
+              "text": "So straight for two blocks, then left at the bank. Got it.",
+              "score": 10,
+              "comment": "复述路线确认理解，走错路的概率大幅下降。"
+            },
+            {
+              "text": "Okay, thank you.",
+              "score": 7,
+              "comment": "礼貌，但没复述；一旦听漏就要再找一次。"
+            },
+            {
+              "text": "Left at the bank? Which bank?",
+              "score": 3,
+              "comment": "追问本身没问题，但漏掉了前面的两个街区，信息不完整。"
+            },
+            {
+              "text": "I don't understand English.",
+              "score": 0,
+              "comment": "与前面用英语问路自相矛盾，对话无法继续。"
+            }
           ]
         },
         {
           "npc": "That's right. It's about ten minutes on foot. By the way, it closes at five.",
           "hint": "确认时长用 So about ten minutes?；致谢可说 That's very kind of you。",
-          "keywords": ["ten", "minutes", "thank", "kind", "walk"],
+          "keywords": [
+            "ten",
+            "minutes",
+            "thank",
+            "kind",
+            "walk"
+          ],
           "options": [
-            {"text": "Ten minutes, got it. That's very kind of you, thanks a lot!", "score": 10, "comment": "确认信息 + 真诚致谢，标准收尾。"},
-            {"text": "Thank you very much.", "score": 7, "comment": "礼貌到位，但没回应十分钟和闭馆时间这两条信息。"},
-            {"text": "Ten minutes is too long.", "score": 3, "comment": "抱怨对方的好意，容易让对话尴尬。"},
-            {"text": "Okay, I will run.", "score": 0, "comment": "没有回应对方提醒的闭馆时间，也丢了道谢环节。"}
+            {
+              "text": "Ten minutes, got it. That's very kind of you, thanks a lot!",
+              "score": 10,
+              "comment": "确认信息 + 真诚致谢，标准收尾。"
+            },
+            {
+              "text": "Thank you very much.",
+              "score": 7,
+              "comment": "礼貌到位，但没回应十分钟和闭馆时间这两条信息。"
+            },
+            {
+              "text": "Ten minutes is too long.",
+              "score": 3,
+              "comment": "抱怨对方的好意，容易让对话尴尬。"
+            },
+            {
+              "text": "Okay, I will run.",
+              "score": 0,
+              "comment": "没有回应对方提醒的闭馆时间，也丢了道谢环节。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "airport",
+      "name": "机场值机",
+      "name_en": "At the Check-in Counter",
+      "icon": "✈",
+      "level": 2,
+      "setting": "起飞前两小时，你拖着行李来到值机柜台，后面还排着队。",
+      "goal": "出示证件、托运行李、选座位，并确认登机口与登机时间。",
+      "npc": "Check-in Agent",
+      "turns": [
+        {
+          "npc": "Good afternoon. May I see your passport and ticket, please?",
+          "hint": "递东西时用 Here you are / Here it is，比 Give you 自然。",
+          "keywords": [
+            "here",
+            "passport",
+            "sure",
+            "of course"
+          ],
+          "options": [
+            {
+              "text": "Of course. Here's my passport and the ticket.",
+              "score": 10,
+              "comment": "先答应再递物，Here's ... 是递东西的地道说法。"
+            },
+            {
+              "text": "Here you are.",
+              "score": 7,
+              "comment": "可以沟通，但没说明递的是护照还是机票，略显含糊。"
+            },
+            {
+              "text": "Take it.",
+              "score": 3,
+              "comment": "祈使句偏命令，服务场景中不够礼貌。"
+            },
+            {
+              "text": "Yes, I have a passport.",
+              "score": 0,
+              "comment": "只是陈述事实，没有把证件递过去，流程无法继续。"
+            }
+          ]
+        },
+        {
+          "npc": "Thank you. How many bags are you checking in today?",
+          "hint": "回答数量用 one / two + 名词，再补一句随身行李会更清楚。",
+          "keywords": [
+            "one",
+            "two",
+            "bag",
+            "suitcase",
+            "check"
+          ],
+          "options": [
+            {
+              "text": "Just one suitcase, and this backpack is my carry-on.",
+              "score": 10,
+              "comment": "数量 + 行李类型 + 随身说明，一次把信息说全，柜台效率最高。"
+            },
+            {
+              "text": "One bag.",
+              "score": 7,
+              "comment": "信息正确，但没有区分托运与随身，可能被再问一次。"
+            },
+            {
+              "text": "A lot of things.",
+              "score": 3,
+              "comment": "A lot of 无法换算成件数，柜台人员无法计费。"
+            },
+            {
+              "text": "I don't know, maybe.",
+              "score": 0,
+              "comment": "托运件数必须明确，含糊回答会卡住整个值机流程。"
+            }
+          ]
+        },
+        {
+          "npc": "Alright. Would you prefer a window or an aisle seat?",
+          "hint": "window seat 靠窗、aisle seat 靠过道；aisle 读 /aɪl/，s 不发音。",
+          "keywords": [
+            "window",
+            "aisle",
+            "seat",
+            "please"
+          ],
+          "options": [
+            {
+              "text": "An aisle seat, please. I like to stretch my legs.",
+              "score": 10,
+              "comment": "回答 + 理由，同时把冠词 an 用对了，是很标准的应答。"
+            },
+            {
+              "text": "Window.",
+              "score": 7,
+              "comment": "能听懂，但只说一个词，礼貌度不足。"
+            },
+            {
+              "text": "Any seat is fine, I don't care.",
+              "score": 3,
+              "comment": "I don't care 容易被听成不在乎、不耐烦。"
+            },
+            {
+              "text": "Yes, please.",
+              "score": 0,
+              "comment": "这是选择疑问句，Yes 无法说明要哪种座位。"
+            }
+          ]
+        },
+        {
+          "npc": "Here's your boarding pass. Gate B12, boarding at 3:20. Any questions?",
+          "hint": "确认信息用 Just to confirm ...；没问题就说 That's all, thank you。",
+          "keywords": [
+            "gate",
+            "confirm",
+            "thank",
+            "no",
+            "boarding"
+          ],
+          "options": [
+            {
+              "text": "Just to confirm, gate B12 at 3:20, right?",
+              "score": 10,
+              "comment": "复述关键信息做确认，是机场、酒店等场景最实用的沟通技巧。"
+            },
+            {
+              "text": "Okay, thank you.",
+              "score": 7,
+              "comment": "礼貌收尾，但没有确认登机口，信息只能靠自己记住。"
+            },
+            {
+              "text": "Where is my plane?",
+              "score": 3,
+              "comment": "问题太大，对方已经告诉你登机口，再问会重复流程。"
+            },
+            {
+              "text": "What is boarding?",
+              "score": 0,
+              "comment": "关键词没抓住，登机时间已经给过了。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hotel",
+      "name": "酒店入住",
+      "name_en": "Hotel Check-in",
+      "icon": "🏨",
+      "level": 2,
+      "setting": "晚上九点，你拖着行李走进预订好的酒店大堂，前台只有一位接待员。",
+      "goal": "办理入住、报姓名与预订信息、确认早餐时间与退房时间。",
+      "npc": "Receptionist",
+      "turns": [
+        {
+          "npc": "Good evening. Welcome to the Riverside Hotel. Do you have a reservation?",
+          "hint": "有预订就说 I have a reservation under the name ...，under the name 是固定搭配。",
+          "keywords": [
+            "reservation",
+            "booking",
+            "name",
+            "yes",
+            "under"
+          ],
+          "options": [
+            {
+              "text": "Yes, I have a reservation under the name Jiang Kai.",
+              "score": 10,
+              "comment": "直接给出关键信息，前台可以立刻查单，效率最高。"
+            },
+            {
+              "text": "Yes, I booked a room.",
+              "score": 7,
+              "comment": "方向正确，但没报姓名，前台还得追问。"
+            },
+            {
+              "text": "I want a room.",
+              "score": 3,
+              "comment": "听起来像临时要房，与你已有的预订不一致。"
+            },
+            {
+              "text": "The hotel is very beautiful.",
+              "score": 0,
+              "comment": "在夸酒店，没有回答是否有预订。"
+            }
+          ]
+        },
+        {
+          "npc": "Got it. May I have your ID and a credit card for incidentals?",
+          "hint": "incidentals 指押金/杂费；回答用 Sure, here you are 即可。",
+          "keywords": [
+            "sure",
+            "here",
+            "card",
+            "id"
+          ],
+          "options": [
+            {
+              "text": "Sure, here's my ID and my card.",
+              "score": 10,
+              "comment": "应答 + 递物，一句话把两样东西交代清楚。"
+            },
+            {
+              "text": "Here you are.",
+              "score": 7,
+              "comment": "动作对，但没说清递的是什么，前台要自己分辨。"
+            },
+            {
+              "text": "Why do you need my card?",
+              "score": 3,
+              "comment": "质疑合理，但语气偏冲；更礼貌的说法是 Could you explain what it's for?"
+            },
+            {
+              "text": "I don't have a credit card.",
+              "score": 0,
+              "comment": "如果确实没有，应询问能否用现金或借记卡，直接拒绝会让入住中断。"
+            }
+          ]
+        },
+        {
+          "npc": "Thank you. You're in room 508, fifth floor. Breakfast is 7 to 10. Anything else?",
+          "hint": "补问信息用 Could you tell me ...；退房时间用 check-out time。",
+          "keywords": [
+            "check-out",
+            "breakfast",
+            "wifi",
+            "time",
+            "thank"
+          ],
+          "options": [
+            {
+              "text": "Could you tell me the check-out time and the Wi-Fi password?",
+              "score": 10,
+              "comment": "一次问两件最实用的事，Could you tell me 也是礼貌的请求句式。"
+            },
+            {
+              "text": "What time is breakfast?",
+              "score": 7,
+              "comment": "问得对，但对方刚说过 7 点到 10 点，重复提问会显得没听清。"
+            },
+            {
+              "text": "Where is the room?",
+              "score": 3,
+              "comment": "房号已给出，更好的问法是 How do I get to the fifth floor?"
+            },
+            {
+              "text": "Nothing. Good night.",
+              "score": 0,
+              "comment": "还没拿到房卡就道别，流程没走完。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shopping",
+      "name": "服装店试穿",
+      "name_en": "At a Clothing Store",
+      "icon": "🛍",
+      "level": 2,
+      "setting": "周末的商场，你想买一件外套，店员迎了上来。",
+      "goal": "说明想要的款式与尺码、试穿后提出换码，礼貌完成交涉。",
+      "npc": "Shop Assistant",
+      "turns": [
+        {
+          "npc": "Hi there! Can I help you find anything?",
+          "hint": "说清品类和尺码最省时间：I'm looking for a jacket in size M。",
+          "keywords": [
+            "looking for",
+            "jacket",
+            "size",
+            "medium"
+          ],
+          "options": [
+            {
+              "text": "Yes, please. I'm looking for a jacket in size M.",
+              "score": 10,
+              "comment": "品类加尺码一次说清，店员可以直接带你去对的位置。"
+            },
+            {
+              "text": "I'm just looking, thanks.",
+              "score": 7,
+              "comment": "本身很得体，但和你想买外套的目标不一致，会多绕一圈。"
+            },
+            {
+              "text": "Where is the jacket?",
+              "score": 3,
+              "comment": "没说要什么尺码和款式，店员只能再问一遍。"
+            },
+            {
+              "text": "No.",
+              "score": 0,
+              "comment": "一个单词的拒绝过于生硬，也放弃了被服务的机会。"
+            }
+          ]
+        },
+        {
+          "npc": "Sure, this one is on sale. Would you like to try it on?",
+          "hint": "试穿用 try it on；问试衣间说 Where is the fitting room?",
+          "keywords": [
+            "try",
+            "fitting room",
+            "yes",
+            "where"
+          ],
+          "options": [
+            {
+              "text": "Yes, where is the fitting room?",
+              "score": 10,
+              "comment": "答应试穿并主动问位置，是最有效的回应。"
+            },
+            {
+              "text": "Okay, I'll take it.",
+              "score": 7,
+              "comment": "还没试就决定买，容易买错尺码。"
+            },
+            {
+              "text": "Try what?",
+              "score": 3,
+              "comment": "没听清 try it on 这个词组，说明它还没掌握。"
+            },
+            {
+              "text": "It's too expensive.",
+              "score": 0,
+              "comment": "对方在问要不要试穿，你却跳到了价格，对话错位。"
+            }
+          ]
+        },
+        {
+          "npc": "How does it fit?",
+          "hint": "太小是 a bit tight，太大是 a bit loose，换码用 exchange ... for ...。",
+          "keywords": [
+            "tight",
+            "exchange",
+            "larger",
+            "size",
+            "bigger"
+          ],
+          "options": [
+            {
+              "text": "It's a bit tight. Could I exchange it for a larger size?",
+              "score": 10,
+              "comment": "先描述问题再提出请求，语气礼貌，店员一听就懂。"
+            },
+            {
+              "text": "It's small.",
+              "score": 7,
+              "comment": "意思到了，但没提出换码，店员还得追问一句。"
+            },
+            {
+              "text": "I don't know, maybe good.",
+              "score": 3,
+              "comment": "含糊回答会让试穿环节白走一趟。"
+            },
+            {
+              "text": "Yes, I like the colour.",
+              "score": 0,
+              "comment": "对方问合不合身，你回答颜色，属于答非所问。"
+            }
           ]
         }
       ]
@@ -220,45 +741,133 @@
         {
           "npc": "Thanks for coming in. Could you tell me a little about yourself?",
           "hint": "自我介绍用 I'm a ... student majoring in ...，先给身份再给亮点。",
-          "keywords": ["student", "major", "study", "i'm", "university"],
+          "keywords": [
+            "student",
+            "major",
+            "study",
+            "i'm",
+            "university"
+          ],
           "options": [
-            {"text": "I'm a second-year student majoring in AI, and I've built two small Python projects.", "score": 10, "comment": "身份 + 专业 + 成果，结构清楚，一句话就让面试官有得追问。"},
-            {"text": "My name is Jiang Kai and I am twenty years old.", "score": 7, "comment": "信息没错，但太像表格填写，没体现与岗位相关的亮点。"},
-            {"text": "I am a very hard-working person.", "score": 3, "comment": "只有形容词没有例子，说服力弱。"},
-            {"text": "What do you want to know?", "score": 0, "comment": "把问题推回给面试官，显得没有准备。"}
+            {
+              "text": "I'm a second-year student majoring in AI, and I've built two small Python projects.",
+              "score": 10,
+              "comment": "身份 + 专业 + 成果，结构清楚，一句话就让面试官有得追问。"
+            },
+            {
+              "text": "My name is Jiang Kai and I am twenty years old.",
+              "score": 7,
+              "comment": "信息没错，但太像表格填写，没体现与岗位相关的亮点。"
+            },
+            {
+              "text": "I am a very hard-working person.",
+              "score": 3,
+              "comment": "只有形容词没有例子，说服力弱。"
+            },
+            {
+              "text": "What do you want to know?",
+              "score": 0,
+              "comment": "把问题推回给面试官，显得没有准备。"
+            }
           ]
         },
         {
           "npc": "Interesting. Why do you want to work with us?",
           "hint": "动机题公式：贵公司的某点 + 我的某点 + 因此匹配。",
-          "keywords": ["because", "company", "team", "learn", "interested"],
+          "keywords": [
+            "because",
+            "company",
+            "team",
+            "learn",
+            "interested"
+          ],
           "options": [
-            {"text": "I've followed your product for a year, and I'd like to learn how a small team ships features so fast.", "score": 10, "comment": "既做了功课又说明自己想学什么，动机具体可信。"},
-            {"text": "Because I need a job.", "score": 7, "comment": "诚实但太单薄，容易让人觉得你只看重收入。"},
-            {"text": "Because your company is famous.", "score": 3, "comment": "夸奖太空泛，任何公司都能套用。"},
-            {"text": "I don't know, I just applied.", "score": 0, "comment": "等于承认没有动机，是面试中的致命回答。"}
+            {
+              "text": "I've followed your product for a year, and I'd like to learn how a small team ships features so fast.",
+              "score": 10,
+              "comment": "既做了功课又说明自己想学什么，动机具体可信。"
+            },
+            {
+              "text": "Because I need a job.",
+              "score": 7,
+              "comment": "诚实但太单薄，容易让人觉得你只看重收入。"
+            },
+            {
+              "text": "Because your company is famous.",
+              "score": 3,
+              "comment": "夸奖太空泛，任何公司都能套用。"
+            },
+            {
+              "text": "I don't know, I just applied.",
+              "score": 0,
+              "comment": "等于承认没有动机，是面试中的致命回答。"
+            }
           ]
         },
         {
           "npc": "What would you say is your greatest strength?",
           "hint": "优势题要配一个具体例子：I'm good at ... For example, ...",
-          "keywords": ["good at", "example", "debug", "team", "patient"],
+          "keywords": [
+            "good at",
+            "example",
+            "debug",
+            "team",
+            "patient"
+          ],
           "options": [
-            {"text": "I'm good at debugging. Last month I traced a data bug that had troubled our team for a week.", "score": 10, "comment": "优势 + 实例 + 结果，是这类问题最有说服力的答法。"},
-            {"text": "I'm a quick learner.", "score": 7, "comment": "常见答案，缺少证据支撑。"},
-            {"text": "I have no weaknesses, so I'm perfect.", "score": 3, "comment": "答非所问，还把优势说得不可信。"},
-            {"text": "Can I skip this question?", "score": 0, "comment": "拒绝回答核心问题，会被认为准备不足。"}
+            {
+              "text": "I'm good at debugging. Last month I traced a data bug that had troubled our team for a week.",
+              "score": 10,
+              "comment": "优势 + 实例 + 结果，是这类问题最有说服力的答法。"
+            },
+            {
+              "text": "I'm a quick learner.",
+              "score": 7,
+              "comment": "常见答案，缺少证据支撑。"
+            },
+            {
+              "text": "I have no weaknesses, so I'm perfect.",
+              "score": 3,
+              "comment": "答非所问，还把优势说得不可信。"
+            },
+            {
+              "text": "Can I skip this question?",
+              "score": 0,
+              "comment": "拒绝回答核心问题，会被认为准备不足。"
+            }
           ]
         },
         {
           "npc": "Good. Do you have any questions for us?",
           "hint": "反问环节问工作内容或团队协作，比问薪资更能加分。",
-          "keywords": ["could", "team", "day", "what", "learn"],
+          "keywords": [
+            "could",
+            "team",
+            "day",
+            "what",
+            "learn"
+          ],
           "options": [
-            {"text": "Yes, could you describe what a typical day looks like for this role?", "score": 10, "comment": "问岗位日常，既显示认真，也能帮你判断是否合适。"},
-            {"text": "When can I start?", "score": 7, "comment": "显示积极性，但略显着急，通常等对方先提。"},
-            {"text": "How much holiday do I get?", "score": 3, "comment": "第一轮面试就问假期，容易给人不重视工作的印象。"},
-            {"text": "No, I know everything.", "score": 0, "comment": "这句会直接拉低印象分，反问环节几乎等于送分题。"}
+            {
+              "text": "Yes, could you describe what a typical day looks like for this role?",
+              "score": 10,
+              "comment": "问岗位日常，既显示认真，也能帮你判断是否合适。"
+            },
+            {
+              "text": "When can I start?",
+              "score": 7,
+              "comment": "显示积极性，但略显着急，通常等对方先提。"
+            },
+            {
+              "text": "How much holiday do I get?",
+              "score": 3,
+              "comment": "第一轮面试就问假期，容易给人不重视工作的印象。"
+            },
+            {
+              "text": "No, I know everything.",
+              "score": 0,
+              "comment": "这句会直接拉低印象分，反问环节几乎等于送分题。"
+            }
           ]
         }
       ]
@@ -276,34 +885,99 @@
         {
           "npc": "Good morning. What seems to be the problem?",
           "hint": "描述症状用 I have a sore throat / I've had a fever since Monday。",
-          "keywords": ["sore throat", "have", "pain", "since", "cough"],
+          "keywords": [
+            "sore throat",
+            "have",
+            "pain",
+            "since",
+            "cough"
+          ],
           "options": [
-            {"text": "I have a sore throat and a slight fever.", "score": 10, "comment": "症状说清、程度适中，医生可以直接判断方向。"},
-            {"text": "I feel bad.", "score": 7, "comment": "太笼统，医生还得逐项追问。"},
-            {"text": "I think I'm dying.", "score": 3, "comment": "夸张表达会让沟通失焦，也可能让医生误判严重程度。"},
-            {"text": "The weather is terrible today.", "score": 0, "comment": "没有描述任何症状。"}
+            {
+              "text": "I have a sore throat and a slight fever.",
+              "score": 10,
+              "comment": "症状说清、程度适中，医生可以直接判断方向。"
+            },
+            {
+              "text": "I feel bad.",
+              "score": 7,
+              "comment": "太笼统，医生还得逐项追问。"
+            },
+            {
+              "text": "I think I'm dying.",
+              "score": 3,
+              "comment": "夸张表达会让沟通失焦，也可能让医生误判严重程度。"
+            },
+            {
+              "text": "The weather is terrible today.",
+              "score": 0,
+              "comment": "没有描述任何症状。"
+            }
           ]
         },
         {
           "npc": "I see. How long have you had the sore throat?",
           "hint": "持续时间用 for three days 或 since Monday，注意现在完成时。",
-          "keywords": ["three days", "since", "for", "days"],
+          "keywords": [
+            "three days",
+            "since",
+            "for",
+            "days"
+          ],
           "options": [
-            {"text": "For about three days, since Monday.", "score": 10, "comment": "for + 时长、since + 起点都用上了，时态也正确。"},
-            {"text": "Three days.", "score": 7, "comment": "信息正确，但缺少介词，完整说法是 For three days。"},
-            {"text": "Yesterday I am sick.", "score": 3, "comment": "时态混乱（应为 I got sick yesterday），时长也没说清。"},
-            {"text": "I don't remember anything.", "score": 0, "comment": "病程是诊断关键信息，完全不提供会让医生难以下判断。"}
+            {
+              "text": "For about three days, since Monday.",
+              "score": 10,
+              "comment": "for + 时长、since + 起点都用上了，时态也正确。"
+            },
+            {
+              "text": "Three days.",
+              "score": 7,
+              "comment": "信息正确，但缺少介词，完整说法是 For three days。"
+            },
+            {
+              "text": "Yesterday I am sick.",
+              "score": 3,
+              "comment": "时态混乱（应为 I got sick yesterday），时长也没说清。"
+            },
+            {
+              "text": "I don't remember anything.",
+              "score": 0,
+              "comment": "病程是诊断关键信息，完全不提供会让医生难以下判断。"
+            }
           ]
         },
         {
           "npc": "It's a mild infection. I'll prescribe some medicine. Take it twice a day after meals.",
           "hint": "听不懂医嘱要当场确认：So twice a day, after meals, right?",
-          "keywords": ["twice", "after meals", "confirm", "understand", "thank"],
+          "keywords": [
+            "twice",
+            "after meals",
+            "confirm",
+            "understand",
+            "thank"
+          ],
           "options": [
-            {"text": "So twice a day after meals, right? And for how many days?", "score": 10, "comment": "复述医嘱并追问疗程，是就医场景最该有的安全意识。"},
-            {"text": "Okay, thank you, doctor.", "score": 7, "comment": "礼貌，但没有确认剂量与天数，存在吃错药的风险。"},
-            {"text": "I'll take it whenever I feel bad.", "score": 3, "comment": "与医嘱冲突，自行改剂量很危险。"},
-            {"text": "I don't need medicine.", "score": 0, "comment": "直接拒绝治疗建议，又没有说明理由。"}
+            {
+              "text": "So twice a day after meals, right? And for how many days?",
+              "score": 10,
+              "comment": "复述医嘱并追问疗程，是就医场景最该有的安全意识。"
+            },
+            {
+              "text": "Okay, thank you, doctor.",
+              "score": 7,
+              "comment": "礼貌，但没有确认剂量与天数，存在吃错药的风险。"
+            },
+            {
+              "text": "I'll take it whenever I feel bad.",
+              "score": 3,
+              "comment": "与医嘱冲突，自行改剂量很危险。"
+            },
+            {
+              "text": "I don't need medicine.",
+              "score": 0,
+              "comment": "直接拒绝治疗建议，又没有说明理由。"
+            }
           ]
         }
       ]
