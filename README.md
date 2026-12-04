@@ -116,9 +116,9 @@ python main.py
 | POST | `/api/answer` | 答题 `{session_id, choice_index}` 或 `{session_id, text}` |
 | GET | `/api/progress` | 我的进度 |
 | GET | `/api/leaderboard` | 排行榜前 20 |
-| POST | `/api/ai/review` | 预留：大模型点评 |
-| POST | `/api/ai/roleplay` | 预留：大模型扮演 NPC |
-| POST | `/api/ai/scene` | 预留：生成新场景 |
+| POST | `/api/ai/review` | 大模型点评一句回答 |
+| POST | `/api/ai/roleplay` | 大模型扮演 NPC 自由对话 |
+| POST | `/api/ai/scene` | 按主题生成新场景 |
 
 AI 接口"配了才开"：`deploy/.env` 填了 `ARK_API_KEY` 才可用，否则返回 503，主流程不受影响。
 
@@ -137,7 +137,7 @@ AI 接口"配了才开"：`deploy/.env` 填了 `ARK_API_KEY` 才可用，否则�
   修复 v1.0 中中文场景名在列表里对不齐的问题（`ui.pad`）；补充"输入非法值不崩溃"的统一入口。
 
 - **v2.0.0**（2026-12-04）：新增网站版。FastAPI 提供 REST 接口与会话管理，前端为移动优先单页，
-  手机和电脑都能访问；进度按玩家 ID 落盘，预留 `review / roleplay / scene` 三个大模型接口；
+  手机和电脑都能访问；进度按玩家 ID 落盘；接入 `review / roleplay / scene` 三个大模型接口，
   补充 Docker 与云服务器部署方案。
 
 ## 仓库
