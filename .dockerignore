@@ -1,0 +1,11 @@
+.git
+.gitignore
+文档
+*.zip
+__pycache__
+*.pyc
+web/data
+deploy/data
+deploy/.env
+*.log
+.DS_Store
