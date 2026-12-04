@@ -33,3 +33,17 @@ git checkout main                     # 切回来
 ```
 
 一句话说明：v1.0 是"能玩"，v1.1 是"能判对、能纠错、能自由输入"，v2.1.0 加了网站和 AI，v3.0 变成不用服务器的静态站，v3.1 是界面改版。每一版都能单独跑起来。
+
+## 逐版运行自检（2026-12-04 实跑记录）
+
+五个版本都在同一台 Windows 电脑上单独跑过，不依赖别处的环境：
+
+| 版本 | 怎么起 | 结果 |
+| --- | --- | --- |
+| v1.0 | `cd 代码/v1.0` → `python main.py` | 进菜单、选场景、打完一轮结算、存档，退出码 0，无异常；第二次启动能看到"已解锁 2/6、总练习场次 2" |
+| v1.1 | `cd 代码/v1.1` → `python main.py` | 主菜单 0–6 正常，难度 1–3 与两种模式可选，打完一局结算存档，退出码 0 |
+| v2.1.0 | `cd 代码/v2.1.0` → `pip install -r web/requirements.txt` → `python -m uvicorn web.app:app --port 8011` | `/api/meta` 返回 `version 2.1.0、8 个场景、27 轮`；`/api/scenes` 8 条；建会话后连答 3 轮，满分单轮 10 分；`/api/progress`、`/api/leaderboard` 正常 |
+| v3.0 | 起 `python -m http.server`，或直接双击 `index.html` | `app.js` 通过 `node --check`，首页与脚本均 200 |
+| v3.1 | 同上 | `app.js` 通过 `node --check`，首页与脚本均 200，线上版本已实测可玩 |
+
+环境要求：Python 3.10 以上（v2.1.0 用了 `int | None` 写法），只有 v2.1.0 需要第三方库，命令就是上面那条 `pip install -r web/requirements.txt`；v1.0、v1.1 纯标准库，v3.x 只要浏览器。自检时产生的 `save.json`、`leaderboard.json`、`app.log` 已清理，仓库里是干净的初始状态。
