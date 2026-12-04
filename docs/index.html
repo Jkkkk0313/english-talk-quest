@@ -35,7 +35,7 @@
 
     <div class="ai-gen">
       <div class="ai-gen-title">🤖 AI 生成新场景</div>
-      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的」里填一个后端地址。</p>
+      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的 → AI 接入设置」里填好接口与密钥。</p>
       <div class="typing-box">
         <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
         <button id="btn-ai-scene" class="btn ai">生成</button>
@@ -101,21 +101,38 @@
     <div class="section-title"><span>我的进度</span></div>
     <div id="me-stats" class="me-stats"></div>
 
-    <div class="section-title"><span>AI 增强（可选）</span></div>
-    <div class="ai-gen">
-      <p>离线判分不依赖网络。想用 AI 点评、和 NPC 自由聊、生成新场景，就在这里填写自己部署的 FastAPI 后端地址；不填就一直走纯离线模式。</p>
-      <div class="typing-box">
-        <input id="ai-base" class="text-input" placeholder="例如 http://1.2.3.4:8000" autocomplete="off">
-        <button id="btn-save-ai" class="btn">保存</button>
+    <div class="section-title"><span>AI 接入设置</span></div>
+    <div class="settings-card">
+      <div class="field">
+        <label>模型<small>model</small></label>
+        <input id="cfg-model" autocomplete="off" spellcheck="false" placeholder="doubao-seed-1-6-250615">
       </div>
-      <p id="ai-state" class="tip"></p>
+      <div class="field">
+        <label>温度 temperature</label>
+        <input id="cfg-temp" autocomplete="off" inputmode="decimal" placeholder="0.3">
+      </div>
+      <div class="field">
+        <label>超时（秒）</label>
+        <input id="cfg-timeout" autocomplete="off" inputmode="numeric" placeholder="30">
+      </div>
+      <div class="field">
+        <label>API 密钥<small>留空则不修改已保存的密钥</small></label>
+        <input id="cfg-key" type="password" autocomplete="off" spellcheck="false" placeholder="ark-...">
+      </div>
+      <div class="field">
+        <label>接口地址<small>填方舟等 chat/completions 地址则直接调用；填自己部署的 FastAPI 根地址（如 http://1.2.3.4:8000）则走后端</small></label>
+        <input id="cfg-endpoint" autocomplete="off" spellcheck="false" placeholder="https://ark.cn-beijing.volces.com/api/v3/chat/completions">
+      </div>
+      <button id="btn-save-ai" class="btn-amber">保存设置</button>
+      <p id="ai-state" class="settings-hint">接入设置尚未保存，当前为纯离线模式。</p>
     </div>
 
     <div class="section-title"><span>关于</span></div>
     <div class="about">
-      <p>GitHub Pages 静态版 v3.0 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
+      <p>GitHub Pages 静态版 v3.1 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
       <p>进度、最高分、排行榜都存在本机浏览器（localStorage），换设备会是一份新进度。</p>
       <p>接口：<code>GET /api/meta</code>、<code>POST /api/session</code>、<code>POST /api/answer</code>、<code>POST /api/ai/*</code>，详见仓库《部署说明.md》。</p>
+      <p class="version-link">历史版本：<a href="versions/v3.0/index.html">v3.0（改动前界面）</a>　·　<a href="../README.md">项目说明</a></p>
     </div>
   </section>
 

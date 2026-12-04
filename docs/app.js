@@ -39,6 +39,9 @@ const KEY_PROGRESS = 'etq_progress';
 const KEY_BOARD = 'etq_board';
 const KEY_AI_SCENES = 'etq_ai_scenes';
 const KEY_AI_BASE = 'etq_ai_base';
+const KEY_AI_CFG = 'etq_ai_cfg';
+const ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
+const DEFAULT_MODEL = 'doubao-seed-1-6-250615';
 
 const $ = (id) => document.getElementById(id);
 
@@ -481,29 +484,204 @@ function answerSession(sessionId, payload) {
 
 /* ---------------- 统一请求层：核心走本地，AI 走后端 ---------------- */
 
-function aiBase() {
-  return (localStorage.getItem(KEY_AI_BASE) || '').replace(/\/+$/, '');
+function aiConfig() {
+  const cfg = readStore(KEY_AI_CFG, {});
+  const legacy = localStorage.getItem(KEY_AI_BASE) || '';
+  const endpoint = String(cfg.endpoint || legacy || ARK_ENDPOINT).trim().replace(/\/+$/, '');
+  const temperature = parseFloat(cfg.temperature);
+  const timeout = parseFloat(cfg.timeout);
+  return {
+    endpoint,
+    kind: /chat\/completions|completions$/i.test(endpoint) ? 'direct' : 'backend',
+    model: (cfg.model || DEFAULT_MODEL).trim(),
+    temperature: Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.3,
+    timeout: Number.isFinite(timeout) && timeout > 0 ? Math.min(120, timeout) : 30,
+    key: cfg.key || '',
+  };
+}
+
+function aiEnabled() {
+  const cfg = aiConfig();
+  return cfg.kind === 'direct' ? !!cfg.key : true;
+}
+
+/* 直连模式：浏览器直接调 OpenAI 兼容接口，密钥只存在本机，不经过任何服务器 */
+async function directChat(messages, options = {}) {
+  const cfg = aiConfig();
+  if (!cfg.key) throw new Error('还没有填 API 密钥');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), cfg.timeout * 1000);
+  let response;
+  try {
+    response = await fetch(cfg.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: options.temperature === undefined ? cfg.temperature : options.temperature,
+        max_tokens: options.maxTokens || 500,
+      }),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') throw new Error(`请求超过 ${cfg.timeout} 秒没有返回，可以调大超时再试`);
+    throw new Error('连不上接口：网络不通，或浏览器被跨域（CORS）拦住了');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = (data && data.error && data.error.message) || (data && data.message) || `接口返回 ${response.status}`;
+    throw new Error(`模型调用失败：${String(detail).slice(0, 160)}`);
+  }
+  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+  if (!text || !String(text).trim()) throw new Error('模型返回了空内容，换个模型或换个问法再试');
+  return String(text).trim();
+}
+
+const SCENE_PROMPT = '你是英语口语教材编写者。只输出一个 JSON 对象，不要任何解释文字。结构：'
+  + '{"id":"英文小写标识","name":"中文场景名","name_en":"英文场景名","icon":"一个 emoji",'
+  + '"level":难度整数,"setting":"中文情境描述","goal":"中文练习目标","npc":"NPC 英文身份",'
+  + '"turns":[{"npc":"NPC 英文台词","hint":"中文提示","keywords":["关键词1","关键词2"],'
+  + '"options":[{"text":"英文回应","score":10,"comment":"中文点评"},{"text":"...","score":7,"comment":"..."},'
+  + '{"text":"...","score":3,"comment":"..."},{"text":"...","score":0,"comment":"..."}]}]}。'
+  + '要求：3 轮对话；每轮 4 个选项；分值只能是 10、7、3、0 且各一条；'
+  + 'keywords 是回答里应该出现的关键词，2 到 3 个；comment 用中文，一句话。';
+
+const SCENE_KEYS = ['id', 'name', 'name_en', 'icon', 'level', 'setting', 'goal', 'npc', 'turns'];
+const TURN_KEYS = ['npc', 'hint', 'keywords', 'options'];
+const OPTION_KEYS = ['text', 'score', 'comment'];
+
+function validScene(scene) {
+  if (!scene || typeof scene !== 'object') return false;
+  if (SCENE_KEYS.some((key) => !(key in scene))) return false;
+  if (!Array.isArray(scene.turns) || !scene.turns.length) return false;
+  return scene.turns.every((turn) => {
+    if (!turn || typeof turn !== 'object') return false;
+    if (TURN_KEYS.some((key) => !(key in turn))) return false;
+    const options = turn.options;
+    if (!Array.isArray(options) || options.length < 2) return false;
+    return options.every((option) => option && typeof option === 'object' && OPTION_KEYS.every((key) => key in option));
+  });
+}
+
+/* 与 ai_client.normalize_scene 一致：分值按相对高低重排成 10/7/3/0 */
+function normalizeScene(scene, theme, level) {
+  if (!scene || typeof scene !== 'object') throw new Error('生成的不是 JSON 对象');
+  scene.name = scene.name || (theme ? `AI 场景：${theme}` : 'AI 生成场景');
+  scene.name_en = scene.name_en || 'AI Generated Scene';
+  scene.icon = scene.icon || '🤖';
+  scene.level = Number(scene.level) || level || 2;
+  scene.setting = scene.setting || '由大模型生成的练习场景';
+  scene.goal = scene.goal || '自由练习';
+  scene.npc = scene.npc || 'Partner';
+  scene.turns = Array.isArray(scene.turns) ? scene.turns : [];
+
+  scene.turns.forEach((turn) => {
+    if (!turn || typeof turn !== 'object') return;
+    turn.npc = turn.npc || 'Hello!';
+    turn.hint = turn.hint || '按场景自然回应即可';
+    turn.keywords = Array.isArray(turn.keywords) ? turn.keywords : [];
+    const options = (Array.isArray(turn.options) ? turn.options : []).filter((item) => item && typeof item === 'object');
+    options.forEach((option, index) => {
+      option.text = option.text || `Option ${index + 1}`;
+      option.comment = option.comment || '按场景语境判断。';
+      const score = parseInt(option.score, 10);
+      option.score = Number.isFinite(score) ? score : 0;
+    });
+    options.sort((a, b) => b.score - a.score);
+    options.forEach((option, index) => {
+      option.score = [10, 7, 3, 0][index] === undefined ? 0 : [10, 7, 3, 0][index];
+    });
+    turn.options = options;
+  });
+  return scene;
+}
+
+async function directReview(body) {
+  const scene = sceneById(body.scene_id);
+  const system = '你是中国大学英语口语课的助教。用中文点评学生的英文回答，80 字以内，'
+    + '先表扬一个具体优点，再给一条可执行的改进建议，最后给一句更地道的表达。不要用 Markdown，不要换行。';
+  const user = `场景：${scene ? scene.name : '英语对话'}\n对方说：${body.npc_line}\n学生回答：${body.answer}\n参考说法：${body.reference || ''}`;
+  return { review: await directChat([{ role: 'system', content: system }, { role: 'user', content: user }]) };
+}
+
+async function directRoleplay(body) {
+  const scene = sceneById(body.scene_id);
+  if (!scene) throw new Error('场景不存在');
+  const system = `You are ${scene.npc} in this situation: ${scene.setting}. `
+    + 'The user is practising spoken English. Reply in English, at most two sentences, '
+    + `stay in character, and end with a short question. Scene goal: ${scene.goal}`;
+  const history = (body.messages || []).slice(-10)
+    .filter((item) => item && (item.role === 'user' || item.role === 'assistant'))
+    .map((item) => ({ role: item.role, content: String(item.content || '').slice(0, 500) }));
+  const messages = [{ role: 'system', content: system }].concat(history);
+  return { reply: await directChat(messages, { temperature: 0.8, maxTokens: 220 }) };
+}
+
+async function directScene(body) {
+  const theme = String(body.theme || '').trim();
+  const level = body.level || 2;
+  let text = await directChat(
+    [{ role: 'system', content: SCENE_PROMPT }, { role: 'user', content: `主题：${theme}；难度：${level}（1 简单 3 较难）` }],
+    { temperature: 0.9, maxTokens: 1600 },
+  );
+  text = text.trim();
+  if (text.startsWith('```')) text = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < 0) throw new Error('模型没有返回 JSON');
+  let scene;
+  try {
+    scene = JSON.parse(text.slice(start, end + 1));
+  } catch (error) {
+    throw new Error(`JSON 解析失败：${error.message}`);
+  }
+  scene = normalizeScene(scene, theme, level);
+  if (!validScene(scene)) throw new Error('生成的场景缺少必要字段');
+
+  const base = String(scene.id || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'ai-scene';
+  const used = new Set(allScenes().map((item) => item.id));
+  let sceneId = base;
+  let suffix = 2;
+  while (used.has(sceneId)) {
+    sceneId = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  scene.id = sceneId;
+  scene.ai = true;
+  scene.theme = theme;
+  return { scene: sceneBrief(scene, getProgress()), detail: scene };
 }
 
 async function aiApi(path, body) {
-  const base = aiBase();
-  if (!base) throw new Error('还没有配置 AI 后端，去「我的」里填一个地址');
-  let response;
-  try {
-    response = await fetch(base + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Player-Id': playerId() },
-      body: JSON.stringify(body),
-    });
-  } catch (error) {
-    throw new Error('连不上 AI 后端，检查地址和网络（跨域需要后端开启 CORS）');
+  const cfg = aiConfig();
+  if (cfg.kind === 'backend') {
+    let response;
+    try {
+      response = await fetch(cfg.endpoint + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Player-Id': playerId() },
+        body: JSON.stringify(body),
+      });
+    } catch (error) {
+      throw new Error('连不上后端，检查地址和网络（跨域需要后端开启 CORS）');
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const detail = typeof data.detail === 'string' ? data.detail : `后端返回 ${response.status}`;
+      throw new Error(detail);
+    }
+    return data;
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : `后端返回 ${response.status}`;
-    throw new Error(detail);
-  }
-  return data;
+
+  if (!cfg.key) throw new Error('还没有填 API 密钥，去「我的 → AI 接入设置」里填一下');
+  if (path === '/api/ai/review') return directReview(body);
+  if (path === '/api/ai/roleplay') return directRoleplay(body);
+  if (path === '/api/ai/scene') return directScene(body);
+  throw new Error('接口不存在');
 }
 
 async function api(path, options = {}) {
@@ -513,10 +691,10 @@ async function api(path, options = {}) {
   switch (path) {
     case '/api/meta':
       return {
-        version: '3.0.0',
+        version: '3.1.0',
         scene_count: allScenes().length,
         turn_count: allScenes().reduce((sum, scene) => sum + scene.turns.length, 0),
-        ai_enabled: !!aiBase(),
+        ai_enabled: aiEnabled(),
         difficulties: Object.keys(DIFFICULTIES).map((key) => ({ key, ...DIFFICULTIES[key] })),
         pass_rate: PASS_RATE,
       };
@@ -848,10 +1026,7 @@ async function loadMe() {
     <div class="stat"><b>${data.total_rounds}</b><span>练习局数</span></div>
     <div class="stat"><b>${unlocked}</b><span>已解锁场景</span></div>
     <div class="stat"><b>${data.total_best}</b><span>累计最好分</span></div>`;
-  $('ai-base').value = aiBase();
-  $('ai-state').textContent = aiBase()
-    ? `当前后端：${aiBase()}（AI 三个功能已开启）`
-    : '当前未配置后端，正在纯离线模式运行；判分、解锁、排行榜都不受影响。';
+  fillAiFields();
 }
 
 function refreshSideViews() {
@@ -862,7 +1037,7 @@ function refreshSideViews() {
 /* ---------------- AI 增强 ---------------- */
 
 function aiOffHint() {
-  return '还没配 AI 后端：去「我的」里填后端地址才能用 AI，离线练习不受影响';
+  return '还没开启 AI：去「我的 → AI 接入设置」填接口地址和密钥，离线练习不受影响';
 }
 
 async function aiReview() {
@@ -1009,19 +1184,54 @@ async function loadBaseScenes() {
   BASE_SCENES = (data.scenes || []).slice();
 }
 
+function fillAiFields() {
+  const cfg = aiConfig();
+  $('cfg-model').value = cfg.model;
+  $('cfg-temp').value = cfg.temperature;
+  $('cfg-timeout').value = cfg.timeout;
+  $('cfg-endpoint').value = cfg.endpoint;
+  $('cfg-key').value = '';
+  $('cfg-key').placeholder = cfg.key ? '已保存，留空则不修改' : 'ark-...';
+  updateAiState();
+}
+
+function updateAiState() {
+  const cfg = aiConfig();
+  const node = $('ai-state');
+  node.classList.remove('ok', 'err');
+  if (cfg.kind === 'backend') {
+    node.textContent = `走后端：${cfg.endpoint}，密钥由服务端保存，AI 三个功能已开启。`;
+    node.classList.add('ok');
+  } else if (cfg.key) {
+    node.textContent = `接入设置已保存在本机浏览器：直连 ${cfg.model}，温度 ${cfg.temperature}，超时 ${cfg.timeout} 秒。`;
+    node.classList.add('ok');
+  } else {
+    node.textContent = '接口地址是直连模式，但还没填 API 密钥，现在是纯离线模式；判分、解锁、排行榜都不受影响。';
+  }
+}
+
 function bindAiSettings() {
   $('btn-save-ai').onclick = () => {
-    const raw = $('ai-base').value.trim().replace(/\/+$/, '');
-    if (raw && !/^https?:\/\//i.test(raw)) {
-      toast('地址要以 http:// 或 https:// 开头');
+    const endpoint = ($('cfg-endpoint').value.trim() || ARK_ENDPOINT).replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(endpoint)) {
+      toast('接口地址要以 http:// 或 https:// 开头');
       return;
     }
-    if (raw) localStorage.setItem(KEY_AI_BASE, raw);
-    else localStorage.removeItem(KEY_AI_BASE);
-    $('me-stats').textContent = '';
+    const model = $('cfg-model').value.trim() || DEFAULT_MODEL;
+    const tempValue = parseFloat($('cfg-temp').value);
+    const temperature = Number.isFinite(tempValue) ? Math.min(2, Math.max(0, tempValue)) : 0.3;
+    const timeoutValue = parseFloat($('cfg-timeout').value);
+    const timeout = Number.isFinite(timeoutValue) && timeoutValue > 0 ? Math.min(120, timeoutValue) : 30;
+    const typed = $('cfg-key').value.trim();
+    const previous = readStore(KEY_AI_CFG, {});
+    const key = typed || previous.key || '';
+
+    writeStore(KEY_AI_CFG, { endpoint, model, temperature, timeout, key });
+    localStorage.removeItem(KEY_AI_BASE);
+    $('cfg-key').value = '';
+    fillAiFields();
+    toast('接入设置已保存到本机浏览器');
     loadMeta().catch(() => {});
-    loadMe().catch(() => {});
-    toast(raw ? '已保存，AI 功能开启' : '已切回纯离线模式');
   };
 }
 
