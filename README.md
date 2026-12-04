@@ -2,8 +2,23 @@
 
 《Python程序设计》期末大作业 · 选题 70 号「英语对话练习游戏」
 
-一个在终端里运行的英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
+一个英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
 可以"挑一句"也可以"自己写一句"，程序即时打分、逐句纠错，成绩自动存档并计入排行榜。
+
+项目有两套入口，共用同一份题库与规则：
+
+- **网站版（v2.0）**：FastAPI + 原生前端，手机电脑都能打开，带 REST 接口，可部署到云服务器。
+- **终端版（v1.1）**：纯标准库命令行程序，`python main.py` 直接跑，期末作业的原始交付形态。
+
+## 网站版快速开始
+
+```bash
+pip install -r web/requirements.txt
+python -m uvicorn web.app:app --reload --port 8000
+```
+
+打开 <http://127.0.0.1:8000> 即可游玩，接口文档在 `/docs`。
+部署到云服务器、加域名与 HTTPS、开放的 API 清单，见 [部署说明.md](部署说明.md)。
 
 ## 运行环境
 
@@ -33,6 +48,19 @@ Windows 下如遇中文乱码，可先执行 `chcp 65001` 再运行。
 ├── ui.py          终端显示（分隔线、配色、中英文对齐、英文折行）
 ├── constants.py   全局常量（计分、难度、文件路径、AI 配置）
 ├── scenes.json    场景与台词数据（8 个场景 / 27 轮对话）
+├── web/           网站版
+│   ├── app.py         FastAPI 应用：REST 接口、会话管理、静态页面挂载
+│   ├── game_core.py   与 CLI 共用的判分规则（选项判分、自由输入判分、星级）
+│   ├── static/        index.html / style.css / app.js（移动优先单页）
+│   └── requirements.txt
+├── deploy/        云服务器部署
+│   ├── Dockerfile
+│   ├── docker-compose.yml
+│   ├── nginx.conf     域名 + 反代 + HTTPS
+│   ├── deploy.sh      一键部署脚本
+│   └── .env.example   密钥与口令模板
+├── 部署说明.md
+├── 文档/          实现报告、玩家说明书、答辩准备手册、同伴试玩反馈表
 ├── save.json      存档（首次运行自动生成）
 ├── leaderboard.json  排行榜（首次结算后生成）
 └── app.log        操作日志（追加写入）
@@ -76,6 +104,24 @@ python main.py
 未配置时主菜单仍显示入口，进入后提示配置方法，离线玩法不受任何影响；
 所有网络异常都会被捕获并提示"本局继续使用离线模式"，不会导致程序崩溃。
 
+## 网站版接口
+
+业务接口需要请求头 `X-Player-Id`（前端自动生成并存在 localStorage）。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/meta` | 版本、场景数、难度档位、AI 是否可用 |
+| GET | `/api/scenes` | 场景列表、解锁状态、最高分 |
+| POST | `/api/session` | 开局 `{scene_id, difficulty, mode}` |
+| POST | `/api/answer` | 答题 `{session_id, choice_index}` 或 `{session_id, text}` |
+| GET | `/api/progress` | 我的进度 |
+| GET | `/api/leaderboard` | 排行榜前 20 |
+| POST | `/api/ai/review` | 预留：大模型点评 |
+| POST | `/api/ai/roleplay` | 预留：大模型扮演 NPC |
+| POST | `/api/ai/scene` | 预留：生成新场景 |
+
+AI 接口"配了才开"：`deploy/.env` 填了 `ARK_API_KEY` 才可用，否则返回 503，主流程不受影响。
+
 ## 数据文件
 
 - `scenes.json`：场景、台词、选项、点评、关键词，全部离线存储；新增场景只需追加一个对象。
@@ -89,6 +135,14 @@ python main.py
 - **v1.1.0**（2026-12-04）：新增难度档位、自由输入模式与语法纠错、连击统计、排行榜、
   操作日志、AI 陪练与逐句点评、`h` 帮助；场景扩充到 8 个并按难度重排解锁顺序；
   修复 v1.0 中中文场景名在列表里对不齐的问题（`ui.pad`）；补充"输入非法值不崩溃"的统一入口。
+
+- **v2.0.0**（2026-12-04）：新增网站版。FastAPI 提供 REST 接口与会话管理，前端为移动优先单页，
+  手机和电脑都能访问；进度按玩家 ID 落盘，预留 `review / roleplay / scene` 三个大模型接口；
+  补充 Docker 与云服务器部署方案。
+
+## 仓库
+
+<https://github.com/Jkkkk0313/english-talk-quest>
 
 ## 作者
 
