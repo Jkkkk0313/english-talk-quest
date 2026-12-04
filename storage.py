@@ -1,13 +1,15 @@
-"""存档层：负责 save.json 的读写与解锁逻辑。
+"""存档层：负责 save.json / leaderboard.json / app.log 的读写。
 
 存档结构（JSON）：
 {
-  "app_version": "1.0.0",
-  "unlocked": ["cafe", "airport"],
+  "app_version": "1.1.0",
+  "unlocked": ["cafe", "campus"],
   "best_scores": {"cafe": 37},
   "total_rounds": 5,
   "last_played": "2026-12-04 10:20:31"
 }
+排行榜结构（JSON）：按得分率倒序保存前 5 条记录。
+日志结构（TXT）：时间 | 动作 | 详情，一行一条，追加写入。
 """
 
 import json
@@ -96,3 +98,57 @@ def unlock_next_scene(data, scenes, scene_id):
         return None
     data["unlocked"].append(next_scene["id"])
     return next_scene
+
+
+# ---------------------------------------------------------------- 排行榜
+
+
+def load_leaderboard():
+    """读排行榜；文件缺失或损坏时返回空列表。"""
+    try:
+        with open(constants.LEADERBOARD_FILE, encoding="utf-8") as file:
+            data = json.load(file)
+    except FileNotFoundError:
+        return []
+    except (json.JSONDecodeError, OSError):
+        print("[提示] 排行榜文件损坏，已重置。")
+        return []
+    return data if isinstance(data, list) else []
+
+
+def add_leaderboard_entry(result, difficulty_name):
+    """写入一条排行榜记录，按得分率、得分倒序保留前 N 条。"""
+    entries = load_leaderboard()
+    rate = result["score"] / result["max_score"] if result["max_score"] else 0
+    entries.append(
+        {
+            "scene": result["scene_name"],
+            "score": result["score"],
+            "max_score": result["max_score"],
+            "rate": round(rate, 3),
+            "difficulty": difficulty_name,
+            "mode": result["mode_name"],
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        }
+    )
+    entries.sort(key=lambda item: (item.get("rate", 0), item.get("score", 0)), reverse=True)
+    entries = entries[: constants.LEADERBOARD_SIZE]
+    try:
+        with open(constants.LEADERBOARD_FILE, "w", encoding="utf-8") as file:
+            json.dump(entries, file, ensure_ascii=False, indent=2)
+    except OSError as error:
+        print(f"[提示] 排行榜写入失败：{error}")
+    return entries
+
+
+# ---------------------------------------------------------------- 操作日志
+
+
+def append_log(action, detail=""):
+    """把关键操作追加到 app.log，带时间戳；写日志失败不影响游戏主流程。"""
+    line = "{} | {} | {}\n".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, detail)
+    try:
+        with open(constants.LOG_FILE, "a", encoding="utf-8") as file:
+            file.write(line)
+    except OSError:
+        pass
