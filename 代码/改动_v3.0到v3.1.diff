@@ -1,0 +1,573 @@
+diff --git a/docs/app.js b/docs/app.js
+index cef08fa..90746a9 100644
+--- a/docs/app.js
++++ b/docs/app.js
+@@ -39,6 +39,9 @@ const KEY_PROGRESS = 'etq_progress';
+ const KEY_BOARD = 'etq_board';
+ const KEY_AI_SCENES = 'etq_ai_scenes';
+ const KEY_AI_BASE = 'etq_ai_base';
++const KEY_AI_CFG = 'etq_ai_cfg';
++const ARK_ENDPOINT = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions';
++const DEFAULT_MODEL = 'doubao-seed-1-6-250615';
+ 
+ const $ = (id) => document.getElementById(id);
+ 
+@@ -481,29 +484,204 @@ function answerSession(sessionId, payload) {
+ 
+ /* ---------------- 统一请求层：核心走本地，AI 走后端 ---------------- */
+ 
+-function aiBase() {
+-  return (localStorage.getItem(KEY_AI_BASE) || '').replace(/\/+$/, '');
++function aiConfig() {
++  const cfg = readStore(KEY_AI_CFG, {});
++  const legacy = localStorage.getItem(KEY_AI_BASE) || '';
++  const endpoint = String(cfg.endpoint || legacy || ARK_ENDPOINT).trim().replace(/\/+$/, '');
++  const temperature = parseFloat(cfg.temperature);
++  const timeout = parseFloat(cfg.timeout);
++  return {
++    endpoint,
++    kind: /chat\/completions|completions$/i.test(endpoint) ? 'direct' : 'backend',
++    model: (cfg.model || DEFAULT_MODEL).trim(),
++    temperature: Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.3,
++    timeout: Number.isFinite(timeout) && timeout > 0 ? Math.min(120, timeout) : 30,
++    key: cfg.key || '',
++  };
+ }
+ 
+-async function aiApi(path, body) {
+-  const base = aiBase();
+-  if (!base) throw new Error('还没有配置 AI 后端，去「我的」里填一个地址');
++function aiEnabled() {
++  const cfg = aiConfig();
++  return cfg.kind === 'direct' ? !!cfg.key : true;
++}
++
++/* 直连模式：浏览器直接调 OpenAI 兼容接口，密钥只存在本机，不经过任何服务器 */
++async function directChat(messages, options = {}) {
++  const cfg = aiConfig();
++  if (!cfg.key) throw new Error('还没有填 API 密钥');
++  const controller = new AbortController();
++  const timer = setTimeout(() => controller.abort(), cfg.timeout * 1000);
+   let response;
+   try {
+-    response = await fetch(base + path, {
++    response = await fetch(cfg.endpoint, {
+       method: 'POST',
+-      headers: { 'Content-Type': 'application/json', 'X-Player-Id': playerId() },
+-      body: JSON.stringify(body),
++      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.key}` },
++      body: JSON.stringify({
++        model: cfg.model,
++        messages,
++        temperature: options.temperature === undefined ? cfg.temperature : options.temperature,
++        max_tokens: options.maxTokens || 500,
++      }),
++      signal: controller.signal,
+     });
+   } catch (error) {
+-    throw new Error('连不上 AI 后端，检查地址和网络（跨域需要后端开启 CORS）');
++    if (error && error.name === 'AbortError') throw new Error(`请求超过 ${cfg.timeout} 秒没有返回，可以调大超时再试`);
++    throw new Error('连不上接口：网络不通，或浏览器被跨域（CORS）拦住了');
++  } finally {
++    clearTimeout(timer);
+   }
++
+   const data = await response.json().catch(() => ({}));
+   if (!response.ok) {
+-    const detail = typeof data.detail === 'string' ? data.detail : `后端返回 ${response.status}`;
+-    throw new Error(detail);
++    const detail = (data && data.error && data.error.message) || (data && data.message) || `接口返回 ${response.status}`;
++    throw new Error(`模型调用失败：${String(detail).slice(0, 160)}`);
+   }
+-  return data;
++  const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
++  if (!text || !String(text).trim()) throw new Error('模型返回了空内容，换个模型或换个问法再试');
++  return String(text).trim();
++}
++
++const SCENE_PROMPT = '你是英语口语教材编写者。只输出一个 JSON 对象，不要任何解释文字。结构：'
++  + '{"id":"英文小写标识","name":"中文场景名","name_en":"英文场景名","icon":"一个 emoji",'
++  + '"level":难度整数,"setting":"中文情境描述","goal":"中文练习目标","npc":"NPC 英文身份",'
++  + '"turns":[{"npc":"NPC 英文台词","hint":"中文提示","keywords":["关键词1","关键词2"],'
++  + '"options":[{"text":"英文回应","score":10,"comment":"中文点评"},{"text":"...","score":7,"comment":"..."},'
++  + '{"text":"...","score":3,"comment":"..."},{"text":"...","score":0,"comment":"..."}]}]}。'
++  + '要求：3 轮对话；每轮 4 个选项；分值只能是 10、7、3、0 且各一条；'
++  + 'keywords 是回答里应该出现的关键词，2 到 3 个；comment 用中文，一句话。';
++
++const SCENE_KEYS = ['id', 'name', 'name_en', 'icon', 'level', 'setting', 'goal', 'npc', 'turns'];
++const TURN_KEYS = ['npc', 'hint', 'keywords', 'options'];
++const OPTION_KEYS = ['text', 'score', 'comment'];
++
++function validScene(scene) {
++  if (!scene || typeof scene !== 'object') return false;
++  if (SCENE_KEYS.some((key) => !(key in scene))) return false;
++  if (!Array.isArray(scene.turns) || !scene.turns.length) return false;
++  return scene.turns.every((turn) => {
++    if (!turn || typeof turn !== 'object') return false;
++    if (TURN_KEYS.some((key) => !(key in turn))) return false;
++    const options = turn.options;
++    if (!Array.isArray(options) || options.length < 2) return false;
++    return options.every((option) => option && typeof option === 'object' && OPTION_KEYS.every((key) => key in option));
++  });
++}
++
++/* 与 ai_client.normalize_scene 一致：分值按相对高低重排成 10/7/3/0 */
++function normalizeScene(scene, theme, level) {
++  if (!scene || typeof scene !== 'object') throw new Error('生成的不是 JSON 对象');
++  scene.name = scene.name || (theme ? `AI 场景：${theme}` : 'AI 生成场景');
++  scene.name_en = scene.name_en || 'AI Generated Scene';
++  scene.icon = scene.icon || '🤖';
++  scene.level = Number(scene.level) || level || 2;
++  scene.setting = scene.setting || '由大模型生成的练习场景';
++  scene.goal = scene.goal || '自由练习';
++  scene.npc = scene.npc || 'Partner';
++  scene.turns = Array.isArray(scene.turns) ? scene.turns : [];
++
++  scene.turns.forEach((turn) => {
++    if (!turn || typeof turn !== 'object') return;
++    turn.npc = turn.npc || 'Hello!';
++    turn.hint = turn.hint || '按场景自然回应即可';
++    turn.keywords = Array.isArray(turn.keywords) ? turn.keywords : [];
++    const options = (Array.isArray(turn.options) ? turn.options : []).filter((item) => item && typeof item === 'object');
++    options.forEach((option, index) => {
++      option.text = option.text || `Option ${index + 1}`;
++      option.comment = option.comment || '按场景语境判断。';
++      const score = parseInt(option.score, 10);
++      option.score = Number.isFinite(score) ? score : 0;
++    });
++    options.sort((a, b) => b.score - a.score);
++    options.forEach((option, index) => {
++      option.score = [10, 7, 3, 0][index] === undefined ? 0 : [10, 7, 3, 0][index];
++    });
++    turn.options = options;
++  });
++  return scene;
++}
++
++async function directReview(body) {
++  const scene = sceneById(body.scene_id);
++  const system = '你是中国大学英语口语课的助教。用中文点评学生的英文回答，80 字以内，'
++    + '先表扬一个具体优点，再给一条可执行的改进建议，最后给一句更地道的表达。不要用 Markdown，不要换行。';
++  const user = `场景：${scene ? scene.name : '英语对话'}\n对方说：${body.npc_line}\n学生回答：${body.answer}\n参考说法：${body.reference || ''}`;
++  return { review: await directChat([{ role: 'system', content: system }, { role: 'user', content: user }]) };
++}
++
++async function directRoleplay(body) {
++  const scene = sceneById(body.scene_id);
++  if (!scene) throw new Error('场景不存在');
++  const system = `You are ${scene.npc} in this situation: ${scene.setting}. `
++    + 'The user is practising spoken English. Reply in English, at most two sentences, '
++    + `stay in character, and end with a short question. Scene goal: ${scene.goal}`;
++  const history = (body.messages || []).slice(-10)
++    .filter((item) => item && (item.role === 'user' || item.role === 'assistant'))
++    .map((item) => ({ role: item.role, content: String(item.content || '').slice(0, 500) }));
++  const messages = [{ role: 'system', content: system }].concat(history);
++  return { reply: await directChat(messages, { temperature: 0.8, maxTokens: 220 }) };
++}
++
++async function directScene(body) {
++  const theme = String(body.theme || '').trim();
++  const level = body.level || 2;
++  let text = await directChat(
++    [{ role: 'system', content: SCENE_PROMPT }, { role: 'user', content: `主题：${theme}；难度：${level}（1 简单 3 较难）` }],
++    { temperature: 0.9, maxTokens: 1600 },
++  );
++  text = text.trim();
++  if (text.startsWith('```')) text = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
++  const start = text.indexOf('{');
++  const end = text.lastIndexOf('}');
++  if (start < 0 || end < 0) throw new Error('模型没有返回 JSON');
++  let scene;
++  try {
++    scene = JSON.parse(text.slice(start, end + 1));
++  } catch (error) {
++    throw new Error(`JSON 解析失败：${error.message}`);
++  }
++  scene = normalizeScene(scene, theme, level);
++  if (!validScene(scene)) throw new Error('生成的场景缺少必要字段');
++
++  const base = String(scene.id || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'ai-scene';
++  const used = new Set(allScenes().map((item) => item.id));
++  let sceneId = base;
++  let suffix = 2;
++  while (used.has(sceneId)) {
++    sceneId = `${base}-${suffix}`;
++    suffix += 1;
++  }
++  scene.id = sceneId;
++  scene.ai = true;
++  scene.theme = theme;
++  return { scene: sceneBrief(scene, getProgress()), detail: scene };
++}
++
++async function aiApi(path, body) {
++  const cfg = aiConfig();
++  if (cfg.kind === 'backend') {
++    let response;
++    try {
++      response = await fetch(cfg.endpoint + path, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json', 'X-Player-Id': playerId() },
++        body: JSON.stringify(body),
++      });
++    } catch (error) {
++      throw new Error('连不上后端，检查地址和网络（跨域需要后端开启 CORS）');
++    }
++    const data = await response.json().catch(() => ({}));
++    if (!response.ok) {
++      const detail = typeof data.detail === 'string' ? data.detail : `后端返回 ${response.status}`;
++      throw new Error(detail);
++    }
++    return data;
++  }
++
++  if (!cfg.key) throw new Error('还没有填 API 密钥，去「我的 → AI 接入设置」里填一下');
++  if (path === '/api/ai/review') return directReview(body);
++  if (path === '/api/ai/roleplay') return directRoleplay(body);
++  if (path === '/api/ai/scene') return directScene(body);
++  throw new Error('接口不存在');
+ }
+ 
+ async function api(path, options = {}) {
+@@ -513,10 +691,10 @@ async function api(path, options = {}) {
+   switch (path) {
+     case '/api/meta':
+       return {
+-        version: '3.0.0',
++        version: '3.1.0',
+         scene_count: allScenes().length,
+         turn_count: allScenes().reduce((sum, scene) => sum + scene.turns.length, 0),
+-        ai_enabled: !!aiBase(),
++        ai_enabled: aiEnabled(),
+         difficulties: Object.keys(DIFFICULTIES).map((key) => ({ key, ...DIFFICULTIES[key] })),
+         pass_rate: PASS_RATE,
+       };
+@@ -848,10 +1026,7 @@ async function loadMe() {
+     <div class="stat"><b>${data.total_rounds}</b><span>练习局数</span></div>
+     <div class="stat"><b>${unlocked}</b><span>已解锁场景</span></div>
+     <div class="stat"><b>${data.total_best}</b><span>累计最好分</span></div>`;
+-  $('ai-base').value = aiBase();
+-  $('ai-state').textContent = aiBase()
+-    ? `当前后端：${aiBase()}（AI 三个功能已开启）`
+-    : '当前未配置后端，正在纯离线模式运行；判分、解锁、排行榜都不受影响。';
++  fillAiFields();
+ }
+ 
+ function refreshSideViews() {
+@@ -862,7 +1037,7 @@ function refreshSideViews() {
+ /* ---------------- AI 增强 ---------------- */
+ 
+ function aiOffHint() {
+-  return '还没配 AI 后端：去「我的」里填后端地址才能用 AI，离线练习不受影响';
++  return '还没开启 AI：去「我的 → AI 接入设置」填接口地址和密钥，离线练习不受影响';
+ }
+ 
+ async function aiReview() {
+@@ -1009,19 +1184,54 @@ async function loadBaseScenes() {
+   BASE_SCENES = (data.scenes || []).slice();
+ }
+ 
++function fillAiFields() {
++  const cfg = aiConfig();
++  $('cfg-model').value = cfg.model;
++  $('cfg-temp').value = cfg.temperature;
++  $('cfg-timeout').value = cfg.timeout;
++  $('cfg-endpoint').value = cfg.endpoint;
++  $('cfg-key').value = '';
++  $('cfg-key').placeholder = cfg.key ? '已保存，留空则不修改' : 'ark-...';
++  updateAiState();
++}
++
++function updateAiState() {
++  const cfg = aiConfig();
++  const node = $('ai-state');
++  node.classList.remove('ok', 'err');
++  if (cfg.kind === 'backend') {
++    node.textContent = `走后端：${cfg.endpoint}，密钥由服务端保存，AI 三个功能已开启。`;
++    node.classList.add('ok');
++  } else if (cfg.key) {
++    node.textContent = `接入设置已保存在本机浏览器：直连 ${cfg.model}，温度 ${cfg.temperature}，超时 ${cfg.timeout} 秒。`;
++    node.classList.add('ok');
++  } else {
++    node.textContent = '接口地址是直连模式，但还没填 API 密钥，现在是纯离线模式；判分、解锁、排行榜都不受影响。';
++  }
++}
++
+ function bindAiSettings() {
+   $('btn-save-ai').onclick = () => {
+-    const raw = $('ai-base').value.trim().replace(/\/+$/, '');
+-    if (raw && !/^https?:\/\//i.test(raw)) {
+-      toast('地址要以 http:// 或 https:// 开头');
++    const endpoint = ($('cfg-endpoint').value.trim() || ARK_ENDPOINT).replace(/\/+$/, '');
++    if (!/^https?:\/\//i.test(endpoint)) {
++      toast('接口地址要以 http:// 或 https:// 开头');
+       return;
+     }
+-    if (raw) localStorage.setItem(KEY_AI_BASE, raw);
+-    else localStorage.removeItem(KEY_AI_BASE);
+-    $('me-stats').textContent = '';
++    const model = $('cfg-model').value.trim() || DEFAULT_MODEL;
++    const tempValue = parseFloat($('cfg-temp').value);
++    const temperature = Number.isFinite(tempValue) ? Math.min(2, Math.max(0, tempValue)) : 0.3;
++    const timeoutValue = parseFloat($('cfg-timeout').value);
++    const timeout = Number.isFinite(timeoutValue) && timeoutValue > 0 ? Math.min(120, timeoutValue) : 30;
++    const typed = $('cfg-key').value.trim();
++    const previous = readStore(KEY_AI_CFG, {});
++    const key = typed || previous.key || '';
++
++    writeStore(KEY_AI_CFG, { endpoint, model, temperature, timeout, key });
++    localStorage.removeItem(KEY_AI_BASE);
++    $('cfg-key').value = '';
++    fillAiFields();
++    toast('接入设置已保存到本机浏览器');
+     loadMeta().catch(() => {});
+-    loadMe().catch(() => {});
+-    toast(raw ? '已保存，AI 功能开启' : '已切回纯离线模式');
+   };
+ }
+ 
+diff --git a/docs/index.html b/docs/index.html
+index bf213a9..5884291 100644
+--- a/docs/index.html
++++ b/docs/index.html
+@@ -35,7 +35,7 @@
+ 
+     <div class="ai-gen">
+       <div class="ai-gen-title">🤖 AI 生成新场景</div>
+-      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的」里填一个后端地址。</p>
++      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的 → AI 接入设置」里填好接口与密钥。</p>
+       <div class="typing-box">
+         <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
+         <button id="btn-ai-scene" class="btn ai">生成</button>
+@@ -101,21 +101,38 @@
+     <div class="section-title"><span>我的进度</span></div>
+     <div id="me-stats" class="me-stats"></div>
+ 
+-    <div class="section-title"><span>AI 增强（可选）</span></div>
+-    <div class="ai-gen">
+-      <p>离线判分不依赖网络。想用 AI 点评、和 NPC 自由聊、生成新场景，就在这里填写自己部署的 FastAPI 后端地址；不填就一直走纯离线模式。</p>
+-      <div class="typing-box">
+-        <input id="ai-base" class="text-input" placeholder="例如 http://1.2.3.4:8000" autocomplete="off">
+-        <button id="btn-save-ai" class="btn">保存</button>
++    <div class="section-title"><span>AI 接入设置</span></div>
++    <div class="settings-card">
++      <div class="field">
++        <label>模型<small>model</small></label>
++        <input id="cfg-model" autocomplete="off" spellcheck="false" placeholder="doubao-seed-1-6-250615">
++      </div>
++      <div class="field">
++        <label>温度 temperature</label>
++        <input id="cfg-temp" autocomplete="off" inputmode="decimal" placeholder="0.3">
++      </div>
++      <div class="field">
++        <label>超时（秒）</label>
++        <input id="cfg-timeout" autocomplete="off" inputmode="numeric" placeholder="30">
++      </div>
++      <div class="field">
++        <label>API 密钥<small>留空则不修改已保存的密钥</small></label>
++        <input id="cfg-key" type="password" autocomplete="off" spellcheck="false" placeholder="ark-...">
++      </div>
++      <div class="field">
++        <label>接口地址<small>填方舟等 chat/completions 地址则直接调用；填自己部署的 FastAPI 根地址（如 http://1.2.3.4:8000）则走后端</small></label>
++        <input id="cfg-endpoint" autocomplete="off" spellcheck="false" placeholder="https://ark.cn-beijing.volces.com/api/v3/chat/completions">
+       </div>
+-      <p id="ai-state" class="tip"></p>
++      <button id="btn-save-ai" class="btn-amber">保存设置</button>
++      <p id="ai-state" class="settings-hint">接入设置尚未保存，当前为纯离线模式。</p>
+     </div>
+ 
+     <div class="section-title"><span>关于</span></div>
+     <div class="about">
+-      <p>GitHub Pages 静态版 v3.0 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
++      <p>GitHub Pages 静态版 v3.1 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
+       <p>进度、最高分、排行榜都存在本机浏览器（localStorage），换设备会是一份新进度。</p>
+       <p>接口：<code>GET /api/meta</code>、<code>POST /api/session</code>、<code>POST /api/answer</code>、<code>POST /api/ai/*</code>，详见仓库《部署说明.md》。</p>
++      <p class="version-link">历史版本：<a href="versions/v3.0/index.html">v3.0（改动前界面）</a>　·　<a href="../README.md">项目说明</a></p>
+     </div>
+   </section>
+ 
+diff --git a/docs/style.css b/docs/style.css
+index 723be9c..5445dc5 100644
+--- a/docs/style.css
++++ b/docs/style.css
+@@ -1,15 +1,15 @@
+ :root {
+-  --bg: #0b1020;
+-  --bg-soft: #121a30;
+-  --card: #151d34;
+-  --card-2: #1b2542;
+-  --line: #253054;
+-  --text: #e8edff;
+-  --muted: #8f9ac0;
+-  --accent: #5b8cff;
+-  --accent-2: #35d0a5;
+-  --warn: #ffb454;
+-  --bad: #ff6b6b;
++  --bg: #0a1210;
++  --bg-soft: #101a16;
++  --card: #14211b;
++  --card-2: #1a2b22;
++  --line: #2b4436;
++  --text: #e9f0ea;
++  --muted: #93a89a;
++  --accent: #f2b544;
++  --accent-2: #7fd1a3;
++  --warn: #e8b04b;
++  --bad: #e4785f;
+   --radius: 16px;
+ }
+ 
+@@ -18,7 +18,7 @@
+ html, body {
+   margin: 0;
+   padding: 0;
+-  background: radial-gradient(1200px 600px at 50% -10%, #1a2547 0%, var(--bg) 55%);
++  background: radial-gradient(1200px 600px at 50% -10%, #16241c 0%, var(--bg) 55%);
+   color: var(--text);
+   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+   min-height: 100%;
+@@ -39,9 +39,9 @@ body {
+   justify-content: space-between;
+   gap: 12px;
+   padding: 14px 18px 10px;
+-  background: rgba(11, 16, 32, 0.82);
++  background: rgba(10, 18, 16, 0.85);
+   backdrop-filter: blur(12px);
+-  border-bottom: 1px solid rgba(37, 48, 84, 0.6);
++  border-bottom: 1px solid rgba(43, 68, 54, 0.65);
+ }
+ 
+ .brand { display: flex; align-items: center; gap: 12px; }
+@@ -50,7 +50,7 @@ body {
+   width: 38px; height: 38px;
+   display: grid; place-items: center;
+   border-radius: 12px;
+-  background: linear-gradient(135deg, var(--accent), #8f6bff);
++  background: linear-gradient(135deg, #3f8f63, #c9922f);
+   font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
+ }
+ 
+@@ -75,7 +75,7 @@ main { padding: 16px 16px 8px; }
+ .hero {
+   padding: 20px;
+   border-radius: 20px;
+-  background: linear-gradient(150deg, #1c2a52 0%, #151d34 60%);
++  background: linear-gradient(150deg, #1a2b22 0%, #14211b 60%);
+   border: 1px solid var(--line);
+ }
+ .hero h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.4; }
+@@ -121,7 +121,7 @@ main { padding: 16px 16px 8px; }
+   font-weight: 600;
+   vertical-align: middle;
+   background: rgba(111, 91, 255, 0.25);
+-  color: #b9adff;
++  color: #f0c884;
+ }
+ .scene-meta { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+ .scene-best { font-size: 12px; color: var(--accent-2); white-space: nowrap; }
+@@ -129,7 +129,7 @@ main { padding: 16px 16px 8px; }
+ 
+ .skeleton {
+   height: 72px; border-radius: var(--radius);
+-  background: linear-gradient(90deg, #141c33 25%, #1a2440 50%, #141c33 75%);
++  background: linear-gradient(90deg, #121d18 25%, #182a21 50%, #121d18 75%);
+   background-size: 400% 100%;
+   animation: shimmer 1.4s infinite;
+ }
+@@ -163,7 +163,7 @@ main { padding: 16px 16px 8px; }
+ .bubble.npc .who { font-size: 11px; color: var(--accent); margin-bottom: 4px; letter-spacing: 0.3px; }
+ .bubble.me {
+   align-self: flex-end;
+-  background: linear-gradient(135deg, #2b58c9, #3f6fe8);
++  background: linear-gradient(135deg, #2f6b4a, #3f8f63);
+   border-bottom-right-radius: 6px;
+ }
+ .bubble.sys {
+@@ -239,7 +239,7 @@ main { padding: 16px 16px 8px; }
+   font-size: 14px;
+   cursor: pointer;
+ }
+-.btn.primary { background: linear-gradient(135deg, #4a7cff, #6f5bff); border: none; font-weight: 600; }
++.btn.primary { background: linear-gradient(135deg, #f2b544, #d99a2b); border: none; font-weight: 700; color: #1d1503; }
+ .btn.block { width: 100%; }
+ .btn:active { transform: scale(0.98); }
+ 
+@@ -248,7 +248,7 @@ main { padding: 16px 16px 8px; }
+   margin-top: 8px;
+   padding: 26px 20px 20px;
+   border-radius: 22px;
+-  background: linear-gradient(160deg, #1c2a52, #141c33);
++  background: linear-gradient(160deg, #1a2b22, #14211b);
+   border: 1px solid var(--line);
+   text-align: center;
+ }
+@@ -402,7 +402,7 @@ main { padding: 16px 16px 8px; }
+   line-height: 1.65;
+   text-align: left;
+ }
+-.ai-box .ai-label { font-size: 11px; color: #a99bff; margin-bottom: 4px; }
++.ai-box .ai-label { font-size: 11px; color: #e8bd7c; margin-bottom: 4px; }
+ 
+ .ai-gen {
+   margin-top: 22px;
+@@ -434,4 +434,58 @@ main { padding: 16px 16px 8px; }
+ @media (min-width: 620px) {
+   .scene-list { grid-template-columns: 1fr 1fr; }
+   .hero h2 { font-size: 22px; }
+-}
+\ No newline at end of file
++}
++/* ---------------- 接入设置（v3.1 深绿卡片式表单） ---------------- */
++.settings-card {
++  margin-top: 4px;
++  padding: 18px 16px 20px;
++  border-radius: 18px;
++  background: linear-gradient(160deg, #16261e, #101a15);
++  border: 1px solid var(--line);
++  display: grid;
++  gap: 16px;
++}
++.field { display: grid; gap: 8px; }
++.field > label {
++  font-size: 15px;
++  color: var(--text);
++  letter-spacing: 0.2px;
++}
++.field > label small {
++  display: block;
++  margin-top: 3px;
++  font-size: 12px;
++  color: var(--muted);
++  font-weight: 400;
++}
++.field input {
++  width: 100%;
++  padding: 14px 15px;
++  border-radius: 12px;
++  border: 1px solid var(--line);
++  background: rgba(8, 15, 12, 0.55);
++  color: var(--text);
++  font-size: 15px;
++  font-family: inherit;
++}
++.field input::placeholder { color: #6d8274; }
++.field input:focus { outline: none; border-color: var(--accent); }
++.btn-amber {
++  justify-self: start;
++  padding: 12px 26px;
++  border-radius: 12px;
++  border: 1px solid #f2b544;
++  background: linear-gradient(135deg, #f2b544, #e0a232);
++  color: #1d1503;
++  font-size: 15px;
++  font-weight: 700;
++  cursor: pointer;
++}
++.btn-amber:active { transform: scale(0.98); }
++.btn-amber[disabled] { opacity: 0.6; cursor: default; }
++.settings-hint { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 0; }
++.settings-hint.ok { color: var(--accent-2); }
++.settings-hint.err { color: var(--bad); }
++.about code { background: rgba(255, 255, 255, 0.06); padding: 1px 5px; border-radius: 5px; font-size: 12px; }
++.about a, .version-link a { color: var(--accent); }
++.version-link { margin-top: 10px; font-size: 12.5px; color: var(--muted); }

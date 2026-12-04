@@ -1,0 +1,2150 @@
+diff --git a/README.md b/README.md
+index 66a1a9a..f3a8a84 100644
+--- a/README.md
++++ b/README.md
+@@ -2,13 +2,14 @@
+ 
+ 《Python程序设计》期末大作业 · 选题 70 号「英语对话练习游戏」
+ 
+-一个在终端里运行的英语口语练习游戏：玩家在咖啡店、机场、酒店等真实场景中与 NPC 对话，
+-从若干英文回应里挑出最得体的一句，程序即时打分并给出中文点评，成绩自动存档。
++一个在终端里运行的英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
++可以"挑一句"也可以"自己写一句"，程序即时打分、逐句纠错，成绩自动存档并计入排行榜。
+ 
+ ## 运行环境
+ 
+ - Python 3.8 及以上（开发环境 Python 3.13）
+-- 只使用标准库：`json`、`pathlib`、`textwrap`、`ctypes`、`datetime`，**无需安装第三方库**
++- 只使用标准库：`json`、`pathlib`、`textwrap`、`unicodedata`、`difflib`、`random`、`re`、`ctypes`、`datetime`、`urllib`
++- **不需要安装任何第三方库**，拷贝整个文件夹即可运行
+ 
+ ## 运行方式
+ 
+@@ -23,32 +24,71 @@ Windows 下如遇中文乱码，可先执行 `chcp 65001` 再运行。
+ 
+ ```
+ 英语对话练习游戏/
+-├── main.py        程序入口与菜单循环
+-├── game.py        核心玩法：出题、判分、结算
++├── main.py        入口：菜单循环与功能分发
++├── game.py        核心玩法：出题、判分、连击、结算
++├── grammar.py     离线语法纠错规则表
++├── ai_coach.py    可选的大模型增强（点评 / 角色扮演 / 生成场景）
+ ├── content.py     场景数据读取与格式校验
+-├── storage.py     存档读写与解锁逻辑
+-├── ui.py          终端显示（分隔线、配色、英文折行）
+-├── constants.py   全局常量（计分、机会数、文件路径）
+-├── scenes.json    场景与台词数据
+-└── save.json      存档（首次运行自动生成）
++├── storage.py     存档、排行榜、操作日志
++├── ui.py          终端显示（分隔线、配色、中英文对齐、英文折行）
++├── constants.py   全局常量（计分、难度、文件路径、AI 配置）
++├── scenes.json    场景与台词数据（8 个场景 / 27 轮对话）
++├── save.json      存档（首次运行自动生成）
++├── leaderboard.json  排行榜（首次结算后生成）
++└── app.log        操作日志（追加写入）
+ ```
+ 
+ ## 玩法
+ 
+-1. 每局是一个场景，NPC 先开口，玩家从 4 个英文回应中选择。
+-2. 按"是否贴合场景、是否礼貌、语法是否准确"计 10 / 7 / 3 / 0 分。
+-3. 选到 0 分扣一次机会，一局 3 次机会，用完本局提前结束。
++1. 每局是一个场景，NPC 先开口；玩家选择难度（轻松/标准/挑战）和模式（选项/自由输入）。
++2. 按"贴合场景、礼貌程度、语法准确"计 10 / 7 / 3 / 0 分。
++3. 选到 0 分扣一次机会，机会用完本局提前结束；结算后输入 `r` 可原设置重开。
+ 4. 单局得分率 ≥ 60% 视为通关，解锁下一个场景。
+-5. 输入 `h` 查看中文提示，输入 `q` 中途退出本局。
++5. 输入 `h` 查看帮助/提示，输入 `q` 中途退出。
++
++## 难度与模式
++
++| 档位 | 选项数 | 机会数 | 中文提示 |
++| --- | --- | --- | --- |
++| 轻松 | 4 | 4 | 可用 |
++| 标准 | 3 | 3 | 可用 |
++| 挑战 | 2 | 2 | 不可用 |
++
++自由输入模式下，玩家自己写英文句子，程序先用 `grammar.py` 的规则做纠错提示，
++再用 `difflib` 计算与参考说法的相似度、并结合关键词命中数判分，每处语法问题扣 1 分（最多扣 3 分）。
++
++## AI 增强（可选，不配置也能完整游玩）
++
++| 功能 | 说明 |
++| --- | --- |
++| AI 陪练 | 模型以 NPC 身份与玩家自由英文对话，最多 8 轮 |
++| 逐句点评 | 结算后对最薄弱的一句给出中文点评与更地道的说法 |
++| 生成场景 | 按主题生成 3 轮新场景（JSON），经字段校验后才可游玩 |
++
++配置方式（Windows）：
++
++```bash
++set ARK_API_KEY=你的密钥
++set ARK_MODEL=你的推理接入点 ID
++python main.py
++```
++
++未配置时主菜单仍显示入口，进入后提示配置方法，离线玩法不受任何影响；
++所有网络异常都会被捕获并提示"本局继续使用离线模式"，不会导致程序崩溃。
+ 
+ ## 数据文件
+ 
+-- `scenes.json`：场景、台词、选项与点评，全部离线存储，新增场景只需追加一个对象。
++- `scenes.json`：场景、台词、选项、点评、关键词，全部离线存储；新增场景只需追加一个对象。
+ - `save.json`：解锁进度、各场景最高分、练习场次、最后练习时间。
++- `leaderboard.json`：按得分率排序的前 5 条本地记录。
++- `app.log`：`时间 | 动作 | 详情`，记录启动、开局、结算、重开、AI 陪练与退出。
+ 
+-## 版本
++## 版本记录
+ 
+-- v1.0.0（2026-12-04）：可选场景、计分点评、机会机制、场景解锁与存档。
++- **v1.0.0**（2026-12-04）：6 个场景、选项模式、计分点评、机会机制、场景解锁、JSON 存档。
++- **v1.1.0**（2026-12-04）：新增难度档位、自由输入模式与语法纠错、连击统计、排行榜、
++  操作日志、AI 陪练与逐句点评、`h` 帮助；场景扩充到 8 个并按难度重排解锁顺序；
++  修复 v1.0 中中文场景名在列表里对不齐的问题（`ui.pad`）；补充"输入非法值不崩溃"的统一入口。
+ 
+ ## 作者
+ 
+diff --git a/ai_coach.py b/ai_coach.py
+new file mode 100644
+index 0000000..41fd337
+--- /dev/null
++++ b/ai_coach.py
+@@ -0,0 +1,131 @@
++"""可选的大模型增强：接火山方舟（豆包）API，做角色扮演、逐句点评、生成新场景。
++
++设计原则：
++1. 全部走标准库 urllib，不引入第三方依赖；
++2. 没有配置 API Key 时 is_available() 返回 False，主程序自动隐藏相关功能，
++   离线基础玩法完全不受影响；
++3. 任何网络/解析异常都被兜住并打印提示，绝不让程序崩掉。
++
++配置方式（答辩电脑上不配置也能正常运行）：
++    set ARK_API_KEY=你的密钥
++    set ARK_MODEL=你的推理接入点 ID
++"""
++
++import json
++import os
++import urllib.error
++import urllib.request
++
++import constants
++
++
++def is_available():
++    """是否配置了 API Key，决定主菜单要不要显示 AI 功能。"""
++    return bool(os.environ.get(constants.AI_KEY_ENV))
++
++
++def _chat(messages, temperature=0.7, max_tokens=500):
++    """调用一次对话接口，成功返回文本，失败返回 None。"""
++    api_key = os.environ.get(constants.AI_KEY_ENV)
++    model = os.environ.get(constants.AI_MODEL_ENV, "doubao-seed-1-6-250615")
++    if not api_key:
++        return None
++
++    payload = {
++        "model": model,
++        "messages": messages,
++        "temperature": temperature,
++        "max_tokens": max_tokens,
++    }
++    request = urllib.request.Request(
++        constants.AI_BASE_URL,
++        data=json.dumps(payload).encode("utf-8"),
++        headers={
++            "Content-Type": "application/json",
++            "Authorization": f"Bearer {api_key}",
++        },
++        method="POST",
++    )
++    try:
++        with urllib.request.urlopen(request, timeout=constants.AI_TIMEOUT) as response:
++            data = json.loads(response.read().decode("utf-8"))
++        return data["choices"][0]["message"]["content"].strip()
++    except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as error:
++        print(f"[AI] 调用失败（{error}），本局继续使用离线模式。")
++        return None
++
++
++def review_answer(scene_name, npc_line, user_answer, reference):
++    """让大模型点评一句回答，返回中文点评文本。"""
++    system = (
++        "你是中国大学英语口语课的助教。请用中文点评学生的英文回答，"
++        "控制在 80 字以内，先指出最值得表扬的一点，再给出一条可执行的改进建议，"
++        "最后给出一句更地道的表达。不要输出 Markdown。"
++    )
++    user = (
++        f"场景：{scene_name}\n"
++        f"对方说：{npc_line}\n"
++        f"学生回答：{user_answer}\n"
++        f"参考说法：{reference}"
++    )
++    return _chat([{"role": "system", "content": system}, {"role": "user", "content": user}])
++
++
++def roleplay_reply(scene, history):
++    """角色扮演：模型始终以 NPC 身份用英文回应，保持场景人设。"""
++    system = (
++        f"You are {scene['npc']} in this situation: {scene['setting']} "
++        f"The user is practising English conversation. Reply in English, "
++        f"at most two sentences, stay in character, and end with a question "
++        f"to keep the conversation going. Scene goal: {scene['goal']}"
++    )
++    messages = [{"role": "system", "content": system}] + history
++    return _chat(messages, temperature=0.8, max_tokens=200)
++
++
++def generate_scene(theme, level=2):
++    """让模型生成一个新场景，返回通过校验的场景字典；失败返回 None。"""
++    system = (
++        "你是英语口语教材编写者。请输出一个 JSON 对象，不要输出多余文字，"
++        "结构为：{\"id\":\"英文小写标识\",\"name\":\"中文场景名\",\"name_en\":\"英文场景名\","
++        "\"icon\":\"一个 emoji\",\"level\":难度整数,\"setting\":\"中文情境描述\","
++        "\"goal\":\"中文练习目标\",\"npc\":\"NPC 英文身份\","
++        "\"turns\":[{\"npc\":\"NPC 英文台词\",\"hint\":\"中文提示\","
++        "\"keywords\":[\"关键词\"],\"options\":[{\"text\":\"英文回应\",\"score\":10,"
++        "\"comment\":\"中文点评\"}]}]}。要求 3 轮对话，每轮 4 个选项，"
++        "分数分别为 10、7、3、0，只保留最贴切的一条为 10 分。"
++    )
++    user = f"主题：{theme}；难度：{level}（1 简单，3 较难）。"
++    raw = _chat([{"role": "system", "content": system}, {"role": "user", "content": user}], temperature=0.9, max_tokens=1600)
++    if not raw:
++        return None
++
++    text = raw.strip()
++    if text.startswith("```"):  # 去掉模型可能加的代码块围栏
++        text = text.strip("`")
++        if text.lower().startswith("json"):
++            text = text[4:]
++    start, end = text.find("{"), text.rfind("}")
++    if start == -1 or end == -1:
++        print("[AI] 生成的场景不是合法 JSON，已放弃本次生成。")
++        return None
++    try:
++        scene = json.loads(text[start : end + 1])
++    except json.JSONDecodeError as error:
++        print(f"[AI] 生成的场景解析失败（{error}），已放弃本次生成。")
++        return None
++
++    if not isinstance(scene, dict) or not isinstance(scene.get("turns"), list):
++        print("[AI] 生成的场景结构不完整，已放弃本次生成。")
++        return None
++
++    # 补齐缺省字段，避免后续流程因 KeyError 崩溃
++    scene.setdefault("id", "ai_scene")
++    scene.setdefault("name", "AI 生成场景")
++    scene.setdefault("name_en", "AI Generated Scene")
++    scene.setdefault("icon", "🤖")
++    scene.setdefault("level", level)
++    scene.setdefault("setting", "")
++    scene.setdefault("goal", "自由练习")
++    scene.setdefault("npc", "Partner")
++    return scene
+\ No newline at end of file
+diff --git a/constants.py b/constants.py
+index 93366ec..d44460e 100644
+--- a/constants.py
++++ b/constants.py
+@@ -8,11 +8,13 @@ from pathlib import Path
+ 
+ APP_NAME = "英语对话练习游戏"
+ APP_NAME_EN = "English Talk Quest"
+-VERSION = "1.0.0"
++VERSION = "1.1.0"
+ 
+ BASE_DIR = Path(__file__).resolve().parent
+ SCENE_FILE = BASE_DIR / "scenes.json"
+ SAVE_FILE = BASE_DIR / "save.json"
++LEADERBOARD_FILE = BASE_DIR / "leaderboard.json"
++LOG_FILE = BASE_DIR / "app.log"
+ 
+ # ---------- 计分 ----------
+ SCORE_BEST = 10          # 最贴切的说法
+@@ -21,9 +23,32 @@ SCORE_WEAK = 3           # 勉强听懂，容易造成误会
+ SCORE_BAD = 0            # 答非所问或语法错误严重
+ PASS_RATE = 0.6          # 达到该得分率视为通关，解锁下一场景
+ 
+-# ---------- 每局规则 ----------
+-MAX_LIVES = 3            # 每局允许的失误次数
+-OPTION_LETTERS = ("A", "B", "C", "D")
++# ---------- 难度档位 ----------
++# option_count：该档位每题出现几个选项（越少越难，因为干扰项变少）
++# lives：本局允许的失误次数
++# show_hint：是否允许用 h 看中文提示
++DIFFICULTIES = {
++    "1": {"name": "轻松", "option_count": 4, "lives": 4, "show_hint": True},
++    "2": {"name": "标准", "option_count": 3, "lives": 3, "show_hint": True},
++    "3": {"name": "挑战", "option_count": 2, "lives": 2, "show_hint": False},
++}
++DEFAULT_DIFFICULTY = "2"
++
++# ---------- 练习模式 ----------
++MODE_CHOICE = "choice"   # 选项模式：从给出的回应里挑
++MODE_TYPING = "typing"   # 自由输入模式：自己写英文，程序纠错并评分
++MODE_NAMES = {MODE_CHOICE: "选项模式", MODE_TYPING: "自由输入模式"}
++
++# ---------- 排行榜 ----------
++LEADERBOARD_SIZE = 5
+ 
+ # ---------- 显示 ----------
+-LINE_WIDTH = 66
+\ No newline at end of file
++LINE_WIDTH = 66
++OPTION_LETTERS = ("A", "B", "C", "D")
++
++# ---------- AI 增强（可选） ----------
++AI_KEY_ENV = "ARK_API_KEY"
++AI_MODEL_ENV = "ARK_MODEL"
++AI_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
++AI_TIMEOUT = 20          # 秒
++AI_MAX_TURNS = 8         # 自由对话最多轮次，避免无限调用
+\ No newline at end of file
+diff --git a/game.py b/game.py
+index f41261a..c168a22 100644
+--- a/game.py
++++ b/game.py
+@@ -1,36 +1,53 @@
+ """核心玩法模块。
+ 
+-一轮 = NPC 说一句 + 玩家从若干回应中选一个。
+-四个回应按"是否贴合场景、是否礼貌、语法是否准确"分别计 10 / 7 / 3 / 0 分；
++一轮 = NPC 说一句 + 玩家作答（选项模式：挑一句；自由输入模式：自己写英文）。
++四个备选回应按"贴合场景、礼貌程度、语法准确"分别计 10 / 7 / 3 / 0 分；
+ 选中 0 分扣一次机会，机会耗尽本局提前结束。
++
++v1.1 新增：难度档位（选项数量/机会数/提示开关）、自由输入模式、
++逐句语法纠错、连击统计。
+ """
+ 
++import difflib
++import random
++
++import grammar
+ import ui
+-from constants import MAX_LIVES, OPTION_LETTERS, PASS_RATE
++from constants import (
++    DIFFICULTIES,
++    MODE_NAMES,
++    OPTION_LETTERS,
++    PASS_RATE,
++    SCORE_BAD,
++    SCORE_BEST,
++    SCORE_GOOD,
++    SCORE_WEAK,
++)
+ 
+ 
+-def play_scene(scene):
++def play_scene(scene, difficulty_key, mode):
+     """跑完一个场景，返回本局结果字典；玩家中途输入 q 则返回 None。"""
+-    _show_scene_intro(scene)
++    config = DIFFICULTIES[difficulty_key]
++    _show_scene_intro(scene, config, mode)
+ 
+-    lives = MAX_LIVES
++    lives = config["lives"]
+     total_score = 0
+     max_score = 0
++    combo = 0
++    best_combo = 0
+     records = []
+ 
+     for index, turn in enumerate(scene["turns"], start=1):
+         show_npc(turn, index, len(scene["turns"]))
+-        choice = read_choice(len(turn["options"]))
+-
+-        while choice == "h":  # 看提示不扣分，也不消耗机会
+-            print(ui.color("  💡 提示：" + turn["hint"], "yellow"))
+-            choice = read_choice(len(turn["options"]))
+-
+-        if choice == "q":
++        if mode == "typing":
++            outcome = play_typing_turn(turn, config)
++        else:
++            outcome = play_choice_turn(turn, config)
++        if outcome is None:
+             print(ui.color("  已退出本局，本局成绩不计入存档。", "grey"))
+             return None
+ 
+-        score, comment, best_text = judge_choice(turn, choice)
++        score, comment, best_text, answer = outcome
+         show_feedback(score, comment, best_text)
+ 
+         total_score += score
+@@ -39,12 +56,19 @@ def play_scene(scene):
+             {
+                 "turn": index,
+                 "npc": turn["npc"],
+-                "chosen": turn["options"][choice]["text"],
+                 "score": score,
++                "answer": answer,
++                "best": best_text,
+             }
+         )
+ 
+-        if score == 0:
++        if score >= SCORE_BEST:
++            combo += 1
++            best_combo = max(best_combo, combo)
++        else:
++            combo = 0
++
++        if score == SCORE_BAD:
+             lives -= 1
+             if lives > 0:
+                 print(ui.color(f"  还剩 {lives} 次机会。", "yellow"))
+@@ -60,24 +84,39 @@ def play_scene(scene):
+         "max_score": max_score,
+         "records": records,
+         "lives_left": lives,
++        "best_combo": best_combo,
++        "mode": mode,
++        "mode_name": MODE_NAMES.get(mode, mode),
++        "difficulty": difficulty_key,
++        "difficulty_name": config["name"],
+     }
+ 
+ 
+-def _show_scene_intro(scene):
++def _show_scene_intro(scene, config, mode):
+     ui.title(f"{scene['icon']}  {scene['name']}  ·  {scene['name_en']}")
+     print(ui.wrap("情境：" + scene["setting"]))
+     print(ui.wrap("目标：" + scene["goal"]))
+-    print(f"  对话对象：{scene['npc']}　难度：{scene['level']}")
+-    print(ui.color("  小贴士：随时输入 h 看提示，输入 q 退出本局。", "grey"))
++    print(
++        f"  对话对象：{scene['npc']}　难度：{config['name']}　模式：{MODE_NAMES.get(mode, mode)}"
++    )
++    tip = "随时输入 h 看提示，输入 q 退出本局。" if config["show_hint"] else "挑战模式不给提示，凭语感作答；输入 q 可退出。"
++    print(ui.color("  小贴士：" + tip, "grey"))
+     print()
+ 
+ 
+ def show_npc(turn, index, total):
+     """打印当前轮次与 NPC 台词。"""
+     print(ui.color(f"  第 {index}/{total} 轮", "grey"))
+-    print("  " + ui.color(f"{'NPC'}：", "cyan"))
++    print("  " + ui.color("NPC：", "cyan"))
+     print(ui.wrap(turn["npc"], indent="    "))
+-    render_options(turn["options"])
++
++
++def pick_options(turn, count):
++    """按难度取前 N 个高分选项并打乱顺序，让每局选项位置不固定。"""
++    count = max(2, min(count, len(turn["options"])))
++    ranked = sorted(turn["options"], key=lambda option: option["score"], reverse=True)[:count]
++    random.shuffle(ranked)
++    return ranked
+ 
+ 
+ def render_options(options):
+@@ -88,16 +127,16 @@ def render_options(options):
+     print()
+ 
+ 
+-def read_choice(count):
+-    """读取玩家输入：返回选项下标（int），或 'h' / 'q' 两个控制指令。
++def read_action(count, label="你的回应"):
++    """读取玩家输入：返回选项下标（int），或 'h' / 'q'。
+ 
+-    非法输入（空、乱敲、超出范围的字母）不会让程序崩溃，只会提示重输。
++    非法输入（空、乱敲、越界字母）只提示重输，不会崩溃。
+     """
+     letters = "/".join(OPTION_LETTERS[:count])
+     valid = OPTION_LETTERS[:count]
+     while True:
+         try:
+-            raw = input(f"  你的回应 {letters}（h=提示，q=退出）：").strip().upper()
++            raw = input(f"  {label} {letters}（h=提示，q=退出）：").strip().upper()
+         except EOFError:
+             raise
+         if raw == "":
+@@ -110,26 +149,100 @@ def read_choice(count):
+         print(ui.color(f"  只能输入 {letters} 中的一个字母。", "red"))
+ 
+ 
+-def judge_choice(turn, choice):
+-    """按选项自带的分数判分，返回 (得分, 点评, 最佳说法)。"""
+-    option = turn["options"][choice]
+-    best = max(turn["options"], key=lambda item: item["score"])
+-    return option["score"], option["comment"], best["text"]
++def play_choice_turn(turn, config):
++    """选项模式的一轮：显示选项 -> 读输入 -> 判分。返回 (分数, 点评, 参考说法)。"""
++    options = pick_options(turn, config["option_count"])
++    render_options(options)
++    while True:
++        action = read_action(len(options))
++        if action == "q":
++            return None
++        if action == "h":
++            if config["show_hint"]:
++                print(ui.color("  💡 提示：" + turn["hint"], "yellow"))
++            else:
++                print(ui.color("  挑战模式下不提供提示，请相信自己的语感。", "yellow"))
++            continue
++        return judge_choice(options, action)
++
++
++def play_typing_turn(turn, config):
++    """自由输入模式的一轮：读英文 -> 纠错 -> 判分。返回 (分数, 点评, 参考说法)。"""
++    print(ui.color("  请用英文写出你的回应（h=提示，q=退出）：", "grey"))
++    while True:
++        try:
++            raw = input("  你说：").strip()
++        except EOFError:
++            raise
++        if raw.lower() == "q":
++            return None
++        if raw.lower() == "h":
++            if config["show_hint"]:
++                print(ui.color("  💡 提示：" + turn["hint"], "yellow"))
++            else:
++                print(ui.color("  挑战模式下不提供提示，请相信自己的语感。", "yellow"))
++            continue
++        if not raw:
++            print(ui.color("  不能提交空内容。", "red"))
++            continue
++        if grammar.has_chinese(raw):
++            print(ui.color("  这一轮请用英文作答。", "red"))
++            continue
++        break
++
++    issues = grammar.check(raw)
++    score, comment, best_text = judge_typing(turn, raw, issues)
++    if issues:
++        print(ui.color("  ✎ 语法检查：", "yellow"))
++        for wrong, right, explain in issues:
++            print(f"     · {wrong} → {right}　{explain}")
++    return score, comment, best_text, raw
++
++
++def judge_choice(options, index):
++    """选项模式判分：直接取选项自带的分数，返回 (分数, 点评, 参考说法, 玩家原句)。"""
++    option = options[index]
++    best = max(options, key=lambda item: item["score"])
++    return option["score"], option["comment"], best["text"], option["text"]
++
++
++def judge_typing(turn, text, issues):
++    """自由输入判分：先看与参考说法的相似度，再看关键词覆盖，最后按语法问题扣分。"""
++    best_option = max(turn["options"], key=lambda item: item["score"])
++    reference = best_option["text"]
++    lowered = text.lower()
++    similarity = difflib.SequenceMatcher(None, lowered, reference.lower()).ratio()
++    hits = sum(1 for keyword in turn["keywords"] if keyword.lower() in lowered)
++
++    if similarity >= 0.7:
++        base, comment = SCORE_BEST, "表达与参考说法高度接近，可以直接用到真实场景里。"
++    elif hits >= 2:
++        base, comment = SCORE_GOOD, "关键信息都说到了，再打磨一下用词会更地道。"
++    elif hits == 1 or similarity >= 0.35:
++        base, comment = SCORE_WEAK, "部分信息对得上，但表达和场景要求还有距离。"
++    else:
++        base, comment = SCORE_BAD, "没抓住本轮的关键信息，先看看参考说法再试。"
++
++    penalty = min(len(issues), 3)
++    score = max(0, base - penalty)
++    if penalty:
++        comment += f"（{penalty} 处语法问题，扣 {penalty} 分）"
++    return score, comment, reference
+ 
+ 
+ def show_feedback(score, comment, best_text):
+     """打印判分结果：分数 + 点评 + 参考说法。"""
+-    if score >= 10:
++    if score >= SCORE_BEST:
+         head = ui.color(f"  ✔ 很地道！ +{score} 分", "green")
+-    elif score >= 7:
++    elif score >= SCORE_GOOD:
+         head = ui.color(f"  ○ 能沟通，但可以更好。 +{score} 分", "yellow")
+-    elif score >= 3:
++    elif score >= SCORE_WEAK:
+         head = ui.color(f"  △ 容易造成误会。 +{score} 分", "yellow")
+     else:
+         head = ui.color(f"  ✘ 答非所问。 +{score} 分", "red")
+     print(head)
+     print(ui.wrap("点评：" + comment, indent="    "))
+-    if score < 10:
++    if score < SCORE_BEST:
+         print(ui.wrap("参考说法：" + best_text, indent="    "))
+ 
+ 
+@@ -151,11 +264,12 @@ def show_result(result):
+     rate = result["score"] / result["max_score"] if result["max_score"] else 0
+     ui.hr()
+     print("  本局结算")
+-    print(f"  场景：{result['scene_name']}")
++    print(f"  场景：{result['scene_name']}　难度：{result['difficulty_name']}　模式：{result['mode_name']}")
+     print(f"  得分：{result['score']} / {result['max_score']}（得分率 {rate:.0%}）")
+-    print(f"  评级：{rating_stars(rate)}")
++    print(f"  评级：{rating_stars(rate)}　最高连击：{result['best_combo']}")
+     if rate >= PASS_RATE:
+         print(ui.color("  结论：通关！", "green"))
+     else:
+         print(ui.color("  结论：未达通关线（60%），建议再练一次。", "yellow"))
+-    ui.hr()
+\ No newline at end of file
++    ui.hr()
++    return rate
+\ No newline at end of file
+diff --git a/grammar.py b/grammar.py
+new file mode 100644
+index 0000000..646a92f
+--- /dev/null
++++ b/grammar.py
+@@ -0,0 +1,53 @@
++"""离线语法纠错：用一组正则规则检查中国学生最常犯的英语错误。
++
++v1.1 新增模块。规则表 RULES 的每一项是
++(pattern 正则, replacement 替换, explain 中文解释)，
++新增规则只要往表里追加一行，不需要改任何判断逻辑。
++"""
++
++import re
++
++RULES = [
++    (r"\bi\b", "I", "第一人称代词 I 在任何位置都要大写。"),
++    (r"\bI want\b", "I'd like", "点单、请求场景用 I'd like 比 I want 更礼貌。"),
++    (r"\bI am agree\b", "I agree", "agree 本身是动词，前面不加 am。"),
++    (r"\bHow much it cost\b", "How much does it cost", "特殊疑问句需要助动词 does。"),
++    (r"\b(tell me|know)\s+where\s+(is|are)\s+the\b", r"\1 where the", "间接疑问句要用陈述语序：where the museum is。"),
++    (r"\bmore better\b", "better", "better 已经是比较级，不再加 more。"),
++    (r"\bdiscuss about\b", "discuss", "discuss 是及物动词，后面不加 about。"),
++    (r"\bI very like\b", "I really like", "very 不能直接修饰动词，程度副词用 really。"),
++    (r"\bopen the light\b", "turn on the light", "开灯是 turn on the light，不是 open。"),
++    (r"\bI have (\d+) years? old\b", r"I am \1 years old", "年龄用 be 动词：I am 20 years old。"),
++    (r"\baccording to my opinion\b", "in my opinion", "固定说法是 in my opinion。"),
++    (r"\blook forward to meet\b", "look forward to meeting", "look forward to 后面接动名词。"),
++    (r" {2,}", " ", "句中保留一个空格即可。"),
++]
++
++HAS_CHINESE = re.compile(r"[\u4e00-\u9fff]")
++
++
++def check(text):
++    """返回问题列表 [(原文片段, 建议写法, 中文解释), ...]，最多保留 3 条。"""
++    issues = []
++    for pattern, replacement, explain in RULES:
++        for match in re.finditer(pattern, text):
++            wrong = match.group(0)
++            if pattern == r" {2,}":
++                continue  # 多余空格不当作语法错误展示，只自动清理
++            issues.append((wrong, match.expand(replacement), explain))
++            if len(issues) >= 3:
++                return issues
++    return issues
++
++
++def correct(text):
++    """按规则表逐条修正，返回修正后的整句。"""
++    fixed = text
++    for pattern, replacement, _ in RULES:
++        fixed = re.sub(pattern, replacement, fixed)
++    return fixed.strip()
++
++
++def has_chinese(text):
++    """判断输入里是否混入中文，用于提示"请用英文作答"。"""
++    return bool(HAS_CHINESE.search(text))
+\ No newline at end of file
+diff --git a/main.py b/main.py
+index 6f085fa..8e40d84 100644
+--- a/main.py
++++ b/main.py
+@@ -1,19 +1,32 @@
+ """程序入口：菜单循环 + 功能分发。
+ 
+-启动链路：main() -> storage.load_save() 读存档
+-                    -> content.load_scenes() 读场景
+-                    -> 循环 show_main_menu()，按用户选择调用
+-                       start_practice() / show_scene_list() / show_scoreboard() / show_help()
+-退出：用户输入 0（或输入流结束、Ctrl+C）时返回 0，程序正常退出。
++启动链路：
++    main() -> storage.load_save() 读存档
++           -> content.load_scenes() 读场景
++           -> 循环 show_main_menu()，按用户选择调用
++              start_practice() / show_scene_list() / show_scoreboard() /
++              show_leaderboard() / ai_free_talk() / show_help()
++退出：输入 0、输入流结束或 Ctrl+C 时返回 0，程序正常退出。
+ """
+ 
+ import sys
+ 
++import ai_coach
+ import content
+ import game
+ import storage
+ import ui
+-from constants import APP_NAME, APP_NAME_EN, VERSION
++from constants import (
++    AI_MAX_TURNS,
++    APP_NAME,
++    APP_NAME_EN,
++    DEFAULT_DIFFICULTY,
++    DIFFICULTIES,
++    MODE_CHOICE,
++    MODE_NAMES,
++    PASS_RATE,
++    VERSION,
++)
+ 
+ 
+ def main():
+@@ -23,10 +36,13 @@ def main():
+         print("没有可用场景，程序退出。请检查 scenes.json 是否存在且格式正确。")
+         return 1
+ 
++    print(f"\n  {APP_NAME} {APP_NAME_EN} 正在启动…… 版本 v{VERSION}")
++    storage.append_log("程序启动", f"版本 {VERSION}，已解锁 {len(save_data['unlocked'])} 个场景")
++
+     while True:
+         show_main_menu(save_data, scenes)
+         try:
+-            choice = input("  请选择功能（0-4）：").strip()
++            choice = input("  请选择功能（0-6，h=帮助）：").strip().lower()
+         except EOFError:
+             print("\n  输入流已结束，程序退出。")
+             return 0
+@@ -38,12 +54,17 @@ def main():
+         elif choice == "3":
+             show_scoreboard(scenes, save_data)
+         elif choice == "4":
++            show_leaderboard()
++        elif choice == "5":
++            ai_free_talk(scenes, save_data)
++        elif choice == "6" or choice == "h":
+             show_help()
+-        elif choice in ("0", "q", "Q"):
++        elif choice in ("0", "q"):
++            storage.append_log("退出程序", f"总场次 {save_data['total_rounds']}")
+             print("  进度已保存，再见！See you next time!")
+             return 0
+         else:
+-            print(ui.color("  请输入 0-4 之间的数字。", "red"))
++            print(ui.color("  请输入 0-6 之间的数字（h 查看帮助）。", "red"))
+ 
+ 
+ def show_main_menu(save_data, scenes):
+@@ -58,28 +79,52 @@ def show_main_menu(save_data, scenes):
+     print("  1. 开始练习")
+     print("  2. 查看场景与解锁进度")
+     print("  3. 查看成绩")
+-    print("  4. 玩法说明")
++    print("  4. 查看排行榜")
++    print("  5. AI 陪练（角色扮演对话，需配置 API Key）")
++    print("  6. 玩法说明")
+     print("  0. 退出")
+     print()
+ 
+ 
+ def start_practice(scenes, save_data):
+-    """选场景 -> 开局 -> 结算 -> 存档。"""
++    """选场景 -> 选难度与模式 -> 开局 -> 结算 -> 存档 -> 可重开。"""
+     scene = choose_scene(scenes, save_data)
+     if scene is None:
+         return
++    difficulty = choose_difficulty()
++    mode = choose_mode()
+ 
+-    result = game.play_scene(scene)
+-    if result is None:
+-        return
++    while True:
++        result = game.play_scene(scene, difficulty, mode)
++        if result is None:
++            return
+ 
+-    game.show_result(result)
+-    new_scene = storage.record_result(save_data, scenes, result)
+-    best = save_data["best_scores"].get(scene["id"], 0)
+-    print(f"  该场景最高分：{best}")
+-    if new_scene:
+-        print(ui.color(f"  🎉 解锁新场景：{new_scene['name']}（{new_scene['name_en']}）", "green"))
+-    print()
++        rate = game.show_result(result)
++        new_scene = storage.record_result(save_data, scenes, result)
++        storage.add_leaderboard_entry(result, result["difficulty_name"])
++        storage.append_log(
++            "本局结算",
++            f"{scene['name']} {result['score']}/{result['max_score']} "
++            f"难度 {result['difficulty_name']} 模式 {result['mode_name']}",
++        )
++
++        print(f"  该场景最高分：{save_data['best_scores'].get(scene['id'], 0)}")
++        if new_scene:
++            print(ui.color(f"  🎉 解锁新场景：{new_scene['name']}（{new_scene['name_en']}）", "green"))
++        if rate >= 0.95:
++            print(ui.color("  🏆 满分表现，已记入排行榜。", "green"))
++        print()
++
++        if ai_coach.is_available():
++            offer_ai_review(scene, result)
++
++        try:
++            again = input("  输入 r 重开本场景（难度与模式不变），其他键返回主菜单：").strip().lower()
++        except EOFError:
++            return
++        if again != "r":
++            return
++        storage.append_log("重新开始", scene["name"])
+ 
+ 
+ def choose_scene(scenes, save_data):
+@@ -94,7 +139,8 @@ def choose_scene(scenes, save_data):
+     print("  可选场景：")
+     for index, scene in enumerate(unlocked, start=1):
+         best = save_data["best_scores"].get(scene["id"], 0)
+-        print(f"   {index}. {scene['icon']} {scene['name']}（难度 {scene['level']}，最高分 {best}）")
++        name = ui.pad(f"{scene['icon']} {scene['name']}", 16)
++        print(f"   {index}. {name} 难度 {scene['level']}  最高分 {best}")
+     print("   0. 返回主菜单")
+     print()
+ 
+@@ -117,18 +163,51 @@ def choose_scene(scenes, save_data):
+         print(ui.color(f"  序号需在 1-{len(unlocked)} 之间。", "red"))
+ 
+ 
++def choose_difficulty():
++    """选择难度档位，返回档位键；非法输入回到默认档。"""
++    print("  选择难度：")
++    for key, config in DIFFICULTIES.items():
++        hint = "可用中文提示" if config["show_hint"] else "无提示"
++        print(f"   {key}. {config['name']}（{config['option_count']} 个选项，{config['lives']} 次机会，{hint}）")
++    while True:
++        try:
++            raw = input(f"  难度 1-3（回车 = {DIFFICULTIES[DEFAULT_DIFFICULTY]['name']}）：").strip()
++        except EOFError:
++            return DEFAULT_DIFFICULTY
++        if raw == "":
++            return DEFAULT_DIFFICULTY
++        if raw in DIFFICULTIES:
++            return raw
++        print(ui.color("  请输入 1、2 或 3。", "red"))
++
++
++def choose_mode():
++    """选择练习模式：选项模式 / 自由输入模式。"""
++    print("  选择模式：1. 选项模式（从备选回应中挑选）　2. 自由输入模式（自己写英文，程序纠错）")
++    while True:
++        try:
++            raw = input("  模式 1-2（回车 = 选项模式）：").strip()
++        except EOFError:
++            return MODE_CHOICE
++        if raw == "" or raw == "1":
++            return MODE_CHOICE
++        if raw == "2":
++            return "typing"
++        print(ui.color("  请输入 1 或 2。", "red"))
++
++
+ def show_scene_list(scenes, save_data):
+     """场景总览：锁定状态、难度、最高分。"""
+     print()
+     ui.hr("·")
+     print("  场景列表")
+     for scene in scenes:
++        name = ui.pad(f"{scene['icon']} {scene['name']}", 16)
+         if scene["id"] in save_data["unlocked"]:
+-            best = save_data["best_scores"].get(scene["id"], 0)
+-            status = f"最高分 {best}"
++            status = f"最高分 {save_data['best_scores'].get(scene['id'], 0)}"
+         else:
+             status = ui.color("未解锁", "grey")
+-        print(f"   {scene['icon']} {scene['name']:<10} 难度 {scene['level']}   {status}")
++        print(f"   {name} 难度 {scene['level']}   {status}")
+     print()
+     print(ui.color("  提示：单局得分率达到 60% 即可解锁下一个场景。", "grey"))
+     print()
+@@ -150,23 +229,98 @@ def show_scoreboard(scenes, save_data):
+             continue
+         full = sum(max(option["score"] for option in turn["options"]) for turn in scene["turns"])
+         rate = best / full if full else 0
+-        print(f"   {scene['name']:<10} {best:>3} / {full:<3} {game.rating_stars(rate)}")
++        print(f"   {ui.pad(scene['name'], 12)}{best:>3} / {full:<3} {game.rating_stars(rate)}")
+     if not save_data["best_scores"]:
+         print("  还没有成绩，先去练一局吧。")
+     print()
+ 
+ 
++def show_leaderboard():
++    """排行榜：按得分率取前 5 条。"""
++    entries = storage.load_leaderboard()
++    print()
++    ui.hr("·")
++    print("  本地排行榜（按得分率排序，取前 5）")
++    if not entries:
++        print("  还没有记录，打一局就会出现在这里。")
++    else:
++        for index, entry in enumerate(entries, start=1):
++            print(
++                f"   {index}. {ui.pad(entry['scene'], 14)}"
++                f"{entry['score']:>3}/{entry['max_score']:<3} "
++                f"{entry['rate'] * 100:>5.0f}%  {entry['difficulty']}·{entry['mode']}  {entry['time']}"
++            )
++    print()
++
++
++def ai_free_talk(scenes, save_data):
++    """AI 角色扮演陪练：模型以 NPC 身份与玩家自由对话。"""
++    if not ai_coach.is_available():
++        print()
++        print(ui.color("  未检测到 ARK_API_KEY，AI 陪练不可用。", "yellow"))
++        print("  配置方法：set ARK_API_KEY=你的密钥，再 set ARK_MODEL=你的推理接入点 ID。")
++        print("  不配置也不影响离线玩法。")
++        print()
++        return
++
++    scene = choose_scene(scenes, save_data)
++    if scene is None:
++        return
++
++    print()
++    ui.hr("·")
++    print(f"  AI 陪练：{scene['name']}（对话对象 {scene['npc']}）")
++    print("  直接用英文聊，最多 8 轮，输入 q 结束。")
++    ui.hr("·")
++    history = []
++    for _ in range(AI_MAX_TURNS):
++        try:
++            raw = input("  你：").strip()
++        except EOFError:
++            break
++        if raw.lower() in ("q", "quit", "exit", ""):
++            break
++        history.append({"role": "user", "content": raw})
++        reply = ai_coach.roleplay_reply(scene, history)
++        if reply is None:
++            break
++        print("  " + ui.color(f"{scene['npc']}：", "cyan") + reply)
++        history.append({"role": "assistant", "content": reply})
++    storage.append_log("AI 陪练", f"{scene['name']} 共 {len(history) // 2} 轮")
++    print()
++
++
++def offer_ai_review(scene, result):
++    """结算后可选：让 AI 点评本局最薄弱的一句。"""
++    records = result.get("records") or []
++    if not records:
++        return
++    worst = min(records, key=lambda item: item["score"])
++    try:
++        raw = input("  输入 a 让 AI 助教点评本局最需要改进的一句（其他键跳过）：").strip().lower()
++    except EOFError:
++        return
++    if raw != "a":
++        return
++    review = ai_coach.review_answer(scene["name"], worst["npc"], worst["answer"], worst["best"])
++    if review:
++        print()
++        print(ui.color("  AI 点评：", "cyan") + review)
++        print()
++
++
+ def show_help():
+-    """玩法说明。"""
++    """玩法说明与操作一览（h 随时可调）。"""
+     print()
+     ui.hr("·")
+     print("  玩法说明")
+     print("  1) 每局是一个真实场景（咖啡店、机场、酒店……），NPC 会先开口。")
+-    print("  2) 每轮从 4 个英文回应里挑一个，程序按贴合度给你 10 / 7 / 3 / 0 分。")
+-    print("  3) 选到 0 分会扣一次机会，一局只有 3 次机会，用完本局结束。")
++    print("  2) 选项模式：从备选回应里挑一句；自由输入模式：自己写英文，程序会纠错。")
++    print("  3) 按贴合度计 10 / 7 / 3 / 0 分；选到 0 分扣一次机会，机会用完本局结束。")
+     print("  4) 单局得分率 ≥ 60% 视为通关，解锁下一个场景。")
+-    print("  5) 输入 h 可以看中文提示，输入 q 可以中途退出本局。")
+-    print("  6) 成绩自动保存在同目录的 save.json，下次启动自动读取。")
++    print("  5) 难度 1-3：选项数量、机会数、能否看提示都会变化。")
++    print("  6) 输入 h 看提示，输入 q 中途退出，结算后输入 r 可重开本场景。")
++    print("  7) 成绩存在 save.json，排行榜存在 leaderboard.json，操作日志写到 app.log。")
+     print()
+ 
+ 
+diff --git a/scenes.json b/scenes.json
+index 92743b9..723e854 100644
+--- a/scenes.json
++++ b/scenes.json
+@@ -1,8 +1,8 @@
+ {
+   "meta": {
+     "app": "英语对话练习游戏",
+-    "data_version": "1.0",
+-    "note": "场景与台词全部离线存储，新增场景只需在此文件追加一个对象，无需改代码。"
++    "data_version": "1.1",
++    "note": "场景与台词全部离线存储，新增场景只需在此文件追加一个对象，无需改代码；解锁顺序按难度递增排列。"
+   },
+   "scenes": [
+     {
+@@ -18,45 +18,351 @@
+         {
+           "npc": "Good morning! Welcome to Bean There. What can I get for you today?",
+           "hint": "点单时用 I'd like ... 比 I want ... 礼貌得多，后面直接跟名词。",
+-          "keywords": ["latte", "like", "please", "medium"],
++          "keywords": [
++            "latte",
++            "like",
++            "please",
++            "medium"
++          ],
+           "options": [
+-            {"text": "Good morning! I'd like a medium latte, please.", "score": 10, "comment": "点单三件套齐全：问候 + I'd like + please，语气自然又有礼貌。"},
+-            {"text": "I want a coffee.", "score": 7, "comment": "能听懂，但 I want 略显生硬，也没说清要哪种咖啡。"},
+-            {"text": "Give me one latte now.", "score": 3, "comment": "祈使句在服务场景偏命令式，容易显得不客气。"},
+-            {"text": "Yes, thank you.", "score": 0, "comment": "答非所问：对方在问你要点什么，你并没有下单。"}
++            {
++              "text": "Good morning! I'd like a medium latte, please.",
++              "score": 10,
++              "comment": "点单三件套齐全：问候 + I'd like + please，语气自然又有礼貌。"
++            },
++            {
++              "text": "I want a coffee.",
++              "score": 7,
++              "comment": "能听懂，但 I want 略显生硬，也没说清要哪种咖啡。"
++            },
++            {
++              "text": "Give me one latte now.",
++              "score": 3,
++              "comment": "祈使句在服务场景偏命令式，容易显得不客气。"
++            },
++            {
++              "text": "Yes, thank you.",
++              "score": 0,
++              "comment": "答非所问：对方在问你要点什么，你并没有下单。"
++            }
+           ]
+         },
+         {
+           "npc": "Sure, one medium latte. Would you like that hot or iced?",
+           "hint": "二选一问句用 hot / iced 直接回答即可，也可以补一句原因。",
+-          "keywords": ["hot", "iced", "please", "cold"],
++          "keywords": [
++            "hot",
++            "iced",
++            "please",
++            "cold"
++          ],
+           "options": [
+-            {"text": "Hot, please. It's a bit chilly this morning.", "score": 10, "comment": "先给答案再补一句理由，是很自然的日常寒暄。"},
+-            {"text": "Hot.", "score": 7, "comment": "信息准确，只是少了 please，听起来略短促。"},
+-            {"text": "Yes, I like it.", "score": 3, "comment": "没回答 hot 还是 iced，对方无法确定。"},
+-            {"text": "No, thanks.", "score": 0, "comment": "这是二选一问题，No 会让对话卡住。"}
++            {
++              "text": "Hot, please. It's a bit chilly this morning.",
++              "score": 10,
++              "comment": "先给答案再补一句理由，是很自然的日常寒暄。"
++            },
++            {
++              "text": "Hot.",
++              "score": 7,
++              "comment": "信息准确，只是少了 please，听起来略短促。"
++            },
++            {
++              "text": "Yes, I like it.",
++              "score": 3,
++              "comment": "没回答 hot 还是 iced，对方无法确定。"
++            },
++            {
++              "text": "No, thanks.",
++              "score": 0,
++              "comment": "这是二选一问题，No 会让对话卡住。"
++            }
+           ]
+         },
+         {
+           "npc": "Got it. Anything else? We also have fresh croissants today.",
+           "hint": "要加购就用 Could I also get ...；不要就说 No, that's all。",
+-          "keywords": ["that's all", "no", "croissant", "thanks", "also"],
++          "keywords": [
++            "that's all",
++            "no",
++            "croissant",
++            "thanks",
++            "also"
++          ],
+           "options": [
+-            {"text": "That's all, thanks. How much is it?", "score": 10, "comment": "干脆结束点单并主动问价格，把话语权交回对方，非常顺畅。"},
+-            {"text": "No. How much?", "score": 7, "comment": "意思到了，但连用两个短句略显生硬，加 please 更自然。"},
+-            {"text": "I don't want anything.", "score": 3, "comment": "I don't want 否定意味偏重，容易被理解为不耐烦。"},
+-            {"text": "Croissant is a kind of bread.", "score": 0, "comment": "在陈述常识，没有回应对方的推销。"}
++            {
++              "text": "That's all, thanks. How much is it?",
++              "score": 10,
++              "comment": "干脆结束点单并主动问价格，把话语权交回对方，非常顺畅。"
++            },
++            {
++              "text": "No. How much?",
++              "score": 7,
++              "comment": "意思到了，但连用两个短句略显生硬，加 please 更自然。"
++            },
++            {
++              "text": "I don't want anything.",
++              "score": 3,
++              "comment": "I don't want 否定意味偏重，容易被理解为不耐烦。"
++            },
++            {
++              "text": "Croissant is a kind of bread.",
++              "score": 0,
++              "comment": "在陈述常识，没有回应对方的推销。"
++            }
+           ]
+         },
+         {
+           "npc": "That'll be four fifty. Cash or card?",
+           "hint": "付款回答 + 一句客套收尾，是咖啡店对话最常见的结束方式。",
+-          "keywords": ["card", "cash", "here", "thanks"],
++          "keywords": [
++            "card",
++            "cash",
++            "here",
++            "thanks"
++          ],
+           "options": [
+-            {"text": "Card, please. Here you go.", "score": 10, "comment": "简洁准确，Here you go 是递卡时的固定说法。"},
+-            {"text": "I will use card.", "score": 7, "comment": "语法没大问题，但母语者更常说 By card 或 Card, please。"},
+-            {"text": "Money.", "score": 3, "comment": "单个名词无法说明支付方式，对方还得再问一遍。"},
+-            {"text": "Four fifty is too expensive.", "score": 0, "comment": "突然议价在连锁咖啡店不合适，也偏离了当前对话目标。"}
++            {
++              "text": "Card, please. Here you go.",
++              "score": 10,
++              "comment": "简洁准确，Here you go 是递卡时的固定说法。"
++            },
++            {
++              "text": "I will use card.",
++              "score": 7,
++              "comment": "语法没大问题，但母语者更常说 By card 或 Card, please。"
++            },
++            {
++              "text": "Money.",
++              "score": 3,
++              "comment": "单个名词无法说明支付方式，对方还得再问一遍。"
++            },
++            {
++              "text": "Four fifty is too expensive.",
++              "score": 0,
++              "comment": "突然议价在连锁咖啡店不合适，也偏离了当前对话目标。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "campus",
++      "name": "社团招新",
++      "name_en": "Joining a Club",
++      "icon": "🎓",
++      "level": 1,
++      "setting": "开学第一周，教学楼下摆满了社团摊位，编程社的学长主动叫住了你。",
++      "goal": "回应招新邀请、介绍自己的编程基础，并问出一个有价值的问题。",
++      "npc": "Club Member",
++      "turns": [
++        {
++          "npc": "Hey! Are you interested in joining the coding club?",
++          "hint": "接受邀请后紧跟一句提问，对话才推得动：What do you usually do?",
++          "keywords": [
++            "interested",
++            "yes",
++            "what",
++            "join"
++          ],
++          "options": [
++            {
++              "text": "Yeah, I am. What do you usually do at your meetings?",
++              "score": 10,
++              "comment": "先表态再提问，既能继续对话，也能判断社团是否适合自己。"
++            },
++            {
++              "text": "Yes, I am interested.",
++              "score": 7,
++              "comment": "态度明确，但没有提问，话题容易冷场。"
++            },
++            {
++              "text": "How much money can I get from this club?",
++              "score": 3,
++              "comment": "第一句就问收益，容易给学长留下功利的印象。"
++            },
++            {
++              "text": "I don't like computers at all.",
++              "score": 0,
++              "comment": "对方在招编程社成员，这句直接否定了前提，对话没法继续。"
++            }
++          ]
++        },
++        {
++          "npc": "Cool. We meet every Thursday evening. Do you have any programming experience?",
++          "hint": "回答经验要给证据：I've built two small Python projects。",
++          "keywords": [
++            "python",
++            "project",
++            "little",
++            "experience",
++            "learn"
++          ],
++          "options": [
++            {
++              "text": "A little. I've built two small Python projects for my course.",
++              "score": 10,
++              "comment": "用具体项目说明水平，比空说自己 experienced 可信得多。"
++            },
++            {
++              "text": "Yes, I know Python.",
++              "score": 7,
++              "comment": "信息到位，但没说明掌握到什么程度。"
++            },
++            {
++              "text": "Experience is very important.",
++              "score": 3,
++              "comment": "在评论经验的重要性，没有回答自己有没有经验。"
++            },
++            {
++              "text": "Thursday is my favourite day of the week.",
++              "score": 0,
++              "comment": "答非所问，学长只能再问一次。"
++            }
++          ]
++        },
++        {
++          "npc": "Great, we could use someone like you. Anything you'd like to know about us?",
++          "hint": "问项目、问时间投入，比问人数更能体现你在认真考虑加入。",
++          "keywords": [
++            "project",
++            "what",
++            "working on",
++            "time",
++            "know"
++          ],
++          "options": [
++            {
++              "text": "Yes, what kind of projects is the club working on right now?",
++              "score": 10,
++              "comment": "问正在做的项目，既显得认真，也能立刻判断自己能不能上手。"
++            },
++            {
++              "text": "No, that's all. Thank you.",
++              "score": 7,
++              "comment": "礼貌收尾，但错过了了解社团的机会。"
++            },
++            {
++              "text": "Can I join without doing anything?",
++              "score": 3,
++              "comment": "听起来只想挂名，容易让学长犹豫。"
++            },
++            {
++              "text": "Okay, goodbye.",
++              "score": 0,
++              "comment": "没有回应对方的问题就离开，交流突然中断。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "directions",
++      "name": "街头问路",
++      "name_en": "Asking for Directions",
++      "icon": "🧭",
++      "level": 1,
++      "setting": "你在陌生城市找博物馆，手机没电了，路边一位行人正好停下。",
++      "goal": "礼貌开口问路、听懂路线、确认步行时间并致谢。",
++      "npc": "Passer-by",
++      "turns": [
++        {
++          "npc": "You look a bit lost. Is everything all right?",
++          "hint": "打断别人先用 Excuse me，再说明需求，比直接问路更礼貌。",
++          "keywords": [
++            "excuse me",
++            "museum",
++            "how",
++            "could",
++            "lost"
++          ],
++          "options": [
++            {
++              "text": "Excuse me, could you tell me how to get to the museum?",
++              "score": 10,
++              "comment": "Excuse me + could you tell me 是问路的标准礼貌开场。"
++            },
++            {
++              "text": "Where is museum?",
++              "score": 7,
++              "comment": "能听懂，但漏了冠词 the，语气也偏直接。"
++            },
++            {
++              "text": "Take me to the museum.",
++              "score": 3,
++              "comment": "对陌生人用祈使句，像在下命令。"
++            },
++            {
++              "text": "My phone is dead.",
++              "score": 0,
++              "comment": "对方问你是否需要帮助，你只说了手机没电，没有提出请求。"
++            }
++          ]
++        },
++        {
++          "npc": "The museum? Go straight for two blocks, then turn left at the bank. You can't miss it.",
++          "hint": "复述路线是听懂的关键：So, straight and then left at the bank?",
++          "keywords": [
++            "straight",
++            "left",
++            "bank",
++            "so",
++            "blocks"
++          ],
++          "options": [
++            {
++              "text": "So straight for two blocks, then left at the bank. Got it.",
++              "score": 10,
++              "comment": "复述路线确认理解，走错路的概率大幅下降。"
++            },
++            {
++              "text": "Okay, thank you.",
++              "score": 7,
++              "comment": "礼貌，但没复述；一旦听漏就要再找一次。"
++            },
++            {
++              "text": "Left at the bank? Which bank?",
++              "score": 3,
++              "comment": "追问本身没问题，但漏掉了前面的两个街区，信息不完整。"
++            },
++            {
++              "text": "I don't understand English.",
++              "score": 0,
++              "comment": "与前面用英语问路自相矛盾，对话无法继续。"
++            }
++          ]
++        },
++        {
++          "npc": "That's right. It's about ten minutes on foot. By the way, it closes at five.",
++          "hint": "确认时长用 So about ten minutes?；致谢可说 That's very kind of you。",
++          "keywords": [
++            "ten",
++            "minutes",
++            "thank",
++            "kind",
++            "walk"
++          ],
++          "options": [
++            {
++              "text": "Ten minutes, got it. That's very kind of you, thanks a lot!",
++              "score": 10,
++              "comment": "确认信息 + 真诚致谢，标准收尾。"
++            },
++            {
++              "text": "Thank you very much.",
++              "score": 7,
++              "comment": "礼貌到位，但没回应十分钟和闭馆时间这两条信息。"
++            },
++            {
++              "text": "Ten minutes is too long.",
++              "score": 3,
++              "comment": "抱怨对方的好意，容易让对话尴尬。"
++            },
++            {
++              "text": "Okay, I will run.",
++              "score": 0,
++              "comment": "没有回应对方提醒的闭馆时间，也丢了道谢环节。"
++            }
+           ]
+         }
+       ]
+@@ -74,45 +380,131 @@
+         {
+           "npc": "Good afternoon. May I see your passport and ticket, please?",
+           "hint": "递东西时用 Here you are / Here it is，比 Give you 自然。",
+-          "keywords": ["here", "passport", "sure", "of course"],
++          "keywords": [
++            "here",
++            "passport",
++            "sure",
++            "of course"
++          ],
+           "options": [
+-            {"text": "Of course. Here's my passport and the ticket.", "score": 10, "comment": "先答应再递物，Here's ... 是递东西的地道说法。"},
+-            {"text": "Here you are.", "score": 7, "comment": "可以沟通，但没说明递的是护照还是机票，略显含糊。"},
+-            {"text": "Take it.", "score": 3, "comment": "祈使句偏命令，服务场景中不够礼貌。"},
+-            {"text": "Yes, I have a passport.", "score": 0, "comment": "只是陈述事实，没有把证件递过去，流程无法继续。"}
++            {
++              "text": "Of course. Here's my passport and the ticket.",
++              "score": 10,
++              "comment": "先答应再递物，Here's ... 是递东西的地道说法。"
++            },
++            {
++              "text": "Here you are.",
++              "score": 7,
++              "comment": "可以沟通，但没说明递的是护照还是机票，略显含糊。"
++            },
++            {
++              "text": "Take it.",
++              "score": 3,
++              "comment": "祈使句偏命令，服务场景中不够礼貌。"
++            },
++            {
++              "text": "Yes, I have a passport.",
++              "score": 0,
++              "comment": "只是陈述事实，没有把证件递过去，流程无法继续。"
++            }
+           ]
+         },
+         {
+           "npc": "Thank you. How many bags are you checking in today?",
+           "hint": "回答数量用 one / two + 名词，再补一句随身行李会更清楚。",
+-          "keywords": ["one", "two", "bag", "suitcase", "check"],
++          "keywords": [
++            "one",
++            "two",
++            "bag",
++            "suitcase",
++            "check"
++          ],
+           "options": [
+-            {"text": "Just one suitcase, and this backpack is my carry-on.", "score": 10, "comment": "数量 + 行李类型 + 随身说明，一次把信息说全，柜台效率最高。"},
+-            {"text": "One bag.", "score": 7, "comment": "信息正确，但没有区分托运与随身，可能被再问一次。"},
+-            {"text": "A lot of things.", "score": 3, "comment": "A lot of 无法换算成件数，柜台人员无法计费。"},
+-            {"text": "I don't know, maybe.", "score": 0, "comment": "托运件数必须明确，含糊回答会卡住整个值机流程。"}
++            {
++              "text": "Just one suitcase, and this backpack is my carry-on.",
++              "score": 10,
++              "comment": "数量 + 行李类型 + 随身说明，一次把信息说全，柜台效率最高。"
++            },
++            {
++              "text": "One bag.",
++              "score": 7,
++              "comment": "信息正确，但没有区分托运与随身，可能被再问一次。"
++            },
++            {
++              "text": "A lot of things.",
++              "score": 3,
++              "comment": "A lot of 无法换算成件数，柜台人员无法计费。"
++            },
++            {
++              "text": "I don't know, maybe.",
++              "score": 0,
++              "comment": "托运件数必须明确，含糊回答会卡住整个值机流程。"
++            }
+           ]
+         },
+         {
+           "npc": "Alright. Would you prefer a window or an aisle seat?",
+           "hint": "window seat 靠窗、aisle seat 靠过道；aisle 读 /aɪl/，s 不发音。",
+-          "keywords": ["window", "aisle", "seat", "please"],
++          "keywords": [
++            "window",
++            "aisle",
++            "seat",
++            "please"
++          ],
+           "options": [
+-            {"text": "An aisle seat, please. I like to stretch my legs.", "score": 10, "comment": "回答 + 理由，同时把冠词 an 用对了，是很标准的应答。"},
+-            {"text": "Window.", "score": 7, "comment": "能听懂，但只说一个词，礼貌度不足。"},
+-            {"text": "Any seat is fine, I don't care.", "score": 3, "comment": "I don't care 容易被听成不在乎、不耐烦。"},
+-            {"text": "Yes, please.", "score": 0, "comment": "这是选择疑问句，Yes 无法说明要哪种座位。"}
++            {
++              "text": "An aisle seat, please. I like to stretch my legs.",
++              "score": 10,
++              "comment": "回答 + 理由，同时把冠词 an 用对了，是很标准的应答。"
++            },
++            {
++              "text": "Window.",
++              "score": 7,
++              "comment": "能听懂，但只说一个词，礼貌度不足。"
++            },
++            {
++              "text": "Any seat is fine, I don't care.",
++              "score": 3,
++              "comment": "I don't care 容易被听成不在乎、不耐烦。"
++            },
++            {
++              "text": "Yes, please.",
++              "score": 0,
++              "comment": "这是选择疑问句，Yes 无法说明要哪种座位。"
++            }
+           ]
+         },
+         {
+           "npc": "Here's your boarding pass. Gate B12, boarding at 3:20. Any questions?",
+           "hint": "确认信息用 Just to confirm ...；没问题就说 That's all, thank you。",
+-          "keywords": ["gate", "confirm", "thank", "no", "boarding"],
++          "keywords": [
++            "gate",
++            "confirm",
++            "thank",
++            "no",
++            "boarding"
++          ],
+           "options": [
+-            {"text": "Just to confirm, gate B12 at 3:20, right?", "score": 10, "comment": "复述关键信息做确认，是机场、酒店等场景最实用的沟通技巧。"},
+-            {"text": "Okay, thank you.", "score": 7, "comment": "礼貌收尾，但没有确认登机口，信息只能靠自己记住。"},
+-            {"text": "Where is my plane?", "score": 3, "comment": "问题太大，对方已经告诉你登机口，再问会重复流程。"},
+-            {"text": "What is boarding?", "score": 0, "comment": "关键词没抓住，登机时间已经给过了。"}
++            {
++              "text": "Just to confirm, gate B12 at 3:20, right?",
++              "score": 10,
++              "comment": "复述关键信息做确认，是机场、酒店等场景最实用的沟通技巧。"
++            },
++            {
++              "text": "Okay, thank you.",
++              "score": 7,
++              "comment": "礼貌收尾，但没有确认登机口，信息只能靠自己记住。"
++            },
++            {
++              "text": "Where is my plane?",
++              "score": 3,
++              "comment": "问题太大，对方已经告诉你登机口，再问会重复流程。"
++            },
++            {
++              "text": "What is boarding?",
++              "score": 0,
++              "comment": "关键词没抓住，登机时间已经给过了。"
++            }
+           ]
+         }
+       ]
+@@ -130,79 +522,208 @@
+         {
+           "npc": "Good evening. Welcome to the Riverside Hotel. Do you have a reservation?",
+           "hint": "有预订就说 I have a reservation under the name ...，under the name 是固定搭配。",
+-          "keywords": ["reservation", "booking", "name", "yes", "under"],
++          "keywords": [
++            "reservation",
++            "booking",
++            "name",
++            "yes",
++            "under"
++          ],
+           "options": [
+-            {"text": "Yes, I have a reservation under the name Jiang Kai.", "score": 10, "comment": "直接给出关键信息，前台可以立刻查单，效率最高。"},
+-            {"text": "Yes, I booked a room.", "score": 7, "comment": "方向正确，但没报姓名，前台还得追问。"},
+-            {"text": "I want a room.", "score": 3, "comment": "听起来像临时要房，与你已有的预订不一致。"},
+-            {"text": "The hotel is very beautiful.", "score": 0, "comment": "在夸酒店，没有回答是否有预订。"}
++            {
++              "text": "Yes, I have a reservation under the name Jiang Kai.",
++              "score": 10,
++              "comment": "直接给出关键信息，前台可以立刻查单，效率最高。"
++            },
++            {
++              "text": "Yes, I booked a room.",
++              "score": 7,
++              "comment": "方向正确，但没报姓名，前台还得追问。"
++            },
++            {
++              "text": "I want a room.",
++              "score": 3,
++              "comment": "听起来像临时要房，与你已有的预订不一致。"
++            },
++            {
++              "text": "The hotel is very beautiful.",
++              "score": 0,
++              "comment": "在夸酒店，没有回答是否有预订。"
++            }
+           ]
+         },
+         {
+           "npc": "Got it. May I have your ID and a credit card for incidentals?",
+           "hint": "incidentals 指押金/杂费；回答用 Sure, here you are 即可。",
+-          "keywords": ["sure", "here", "card", "id"],
++          "keywords": [
++            "sure",
++            "here",
++            "card",
++            "id"
++          ],
+           "options": [
+-            {"text": "Sure, here's my ID and my card.", "score": 10, "comment": "应答 + 递物，一句话把两样东西交代清楚。"},
+-            {"text": "Here you are.", "score": 7, "comment": "动作对，但没说清递的是什么，前台要自己分辨。"},
+-            {"text": "Why do you need my card?", "score": 3, "comment": "质疑合理，但语气偏冲；更礼貌的说法是 Could you explain what it's for?"},
+-            {"text": "I don't have a credit card.", "score": 0, "comment": "如果确实没有，应询问能否用现金或借记卡，直接拒绝会让入住中断。"}
++            {
++              "text": "Sure, here's my ID and my card.",
++              "score": 10,
++              "comment": "应答 + 递物，一句话把两样东西交代清楚。"
++            },
++            {
++              "text": "Here you are.",
++              "score": 7,
++              "comment": "动作对，但没说清递的是什么，前台要自己分辨。"
++            },
++            {
++              "text": "Why do you need my card?",
++              "score": 3,
++              "comment": "质疑合理，但语气偏冲；更礼貌的说法是 Could you explain what it's for?"
++            },
++            {
++              "text": "I don't have a credit card.",
++              "score": 0,
++              "comment": "如果确实没有，应询问能否用现金或借记卡，直接拒绝会让入住中断。"
++            }
+           ]
+         },
+         {
+           "npc": "Thank you. You're in room 508, fifth floor. Breakfast is 7 to 10. Anything else?",
+           "hint": "补问信息用 Could you tell me ...；退房时间用 check-out time。",
+-          "keywords": ["check-out", "breakfast", "wifi", "time", "thank"],
++          "keywords": [
++            "check-out",
++            "breakfast",
++            "wifi",
++            "time",
++            "thank"
++          ],
+           "options": [
+-            {"text": "Could you tell me the check-out time and the Wi-Fi password?", "score": 10, "comment": "一次问两件最实用的事，Could you tell me 也是礼貌的请求句式。"},
+-            {"text": "What time is breakfast?", "score": 7, "comment": "问得对，但对方刚说过 7 点到 10 点，重复提问会显得没听清。"},
+-            {"text": "Where is the room?", "score": 3, "comment": "房号已给出，更好的问法是 How do I get to the fifth floor?"},
+-            {"text": "Nothing. Good night.", "score": 0, "comment": "还没拿到房卡就道别，流程没走完。"}
++            {
++              "text": "Could you tell me the check-out time and the Wi-Fi password?",
++              "score": 10,
++              "comment": "一次问两件最实用的事，Could you tell me 也是礼貌的请求句式。"
++            },
++            {
++              "text": "What time is breakfast?",
++              "score": 7,
++              "comment": "问得对，但对方刚说过 7 点到 10 点，重复提问会显得没听清。"
++            },
++            {
++              "text": "Where is the room?",
++              "score": 3,
++              "comment": "房号已给出，更好的问法是 How do I get to the fifth floor?"
++            },
++            {
++              "text": "Nothing. Good night.",
++              "score": 0,
++              "comment": "还没拿到房卡就道别，流程没走完。"
++            }
+           ]
+         }
+       ]
+     },
+     {
+-      "id": "directions",
+-      "name": "街头问路",
+-      "name_en": "Asking for Directions",
+-      "icon": "🧭",
+-      "level": 1,
+-      "setting": "你在陌生城市找博物馆，手机没电了，路边一位行人正好停下。",
+-      "goal": "礼貌开口问路、听懂路线、确认步行时间并致谢。",
+-      "npc": "Passer-by",
++      "id": "shopping",
++      "name": "服装店试穿",
++      "name_en": "At a Clothing Store",
++      "icon": "🛍",
++      "level": 2,
++      "setting": "周末的商场，你想买一件外套，店员迎了上来。",
++      "goal": "说明想要的款式与尺码、试穿后提出换码，礼貌完成交涉。",
++      "npc": "Shop Assistant",
+       "turns": [
+         {
+-          "npc": "You look a bit lost. Is everything all right?",
+-          "hint": "打断别人先用 Excuse me，再说明需求，比直接问路更礼貌。",
+-          "keywords": ["excuse me", "museum", "how", "could", "lost"],
++          "npc": "Hi there! Can I help you find anything?",
++          "hint": "说清品类和尺码最省时间：I'm looking for a jacket in size M。",
++          "keywords": [
++            "looking for",
++            "jacket",
++            "size",
++            "medium"
++          ],
+           "options": [
+-            {"text": "Excuse me, could you tell me how to get to the museum?", "score": 10, "comment": "Excuse me + could you tell me 是问路的标准礼貌开场。"},
+-            {"text": "Where is museum?", "score": 7, "comment": "能听懂，但漏了冠词 the，语气也偏直接。"},
+-            {"text": "Take me to the museum.", "score": 3, "comment": "对陌生人用祈使句，像在下命令。"},
+-            {"text": "My phone is dead.", "score": 0, "comment": "对方问你是否需要帮助，你只说了手机没电，没有提出请求。"}
++            {
++              "text": "Yes, please. I'm looking for a jacket in size M.",
++              "score": 10,
++              "comment": "品类加尺码一次说清，店员可以直接带你去对的位置。"
++            },
++            {
++              "text": "I'm just looking, thanks.",
++              "score": 7,
++              "comment": "本身很得体，但和你想买外套的目标不一致，会多绕一圈。"
++            },
++            {
++              "text": "Where is the jacket?",
++              "score": 3,
++              "comment": "没说要什么尺码和款式，店员只能再问一遍。"
++            },
++            {
++              "text": "No.",
++              "score": 0,
++              "comment": "一个单词的拒绝过于生硬，也放弃了被服务的机会。"
++            }
+           ]
+         },
+         {
+-          "npc": "The museum? Go straight for two blocks, then turn left at the bank. You can't miss it.",
+-          "hint": "复述路线是听懂的关键：So, straight and then left at the bank?",
+-          "keywords": ["straight", "left", "bank", "so", "blocks"],
++          "npc": "Sure, this one is on sale. Would you like to try it on?",
++          "hint": "试穿用 try it on；问试衣间说 Where is the fitting room?",
++          "keywords": [
++            "try",
++            "fitting room",
++            "yes",
++            "where"
++          ],
+           "options": [
+-            {"text": "So straight for two blocks, then left at the bank. Got it.", "score": 10, "comment": "复述路线确认理解，走错路的概率大幅下降。"},
+-            {"text": "Okay, thank you.", "score": 7, "comment": "礼貌，但没复述；一旦听漏就要再找一次。"},
+-            {"text": "Left at the bank? Which bank?", "score": 3, "comment": "追问本身没问题，但漏掉了前面的两个街区，信息不完整。"},
+-            {"text": "I don't understand English.", "score": 0, "comment": "与前面用英语问路自相矛盾，对话无法继续。"}
++            {
++              "text": "Yes, where is the fitting room?",
++              "score": 10,
++              "comment": "答应试穿并主动问位置，是最有效的回应。"
++            },
++            {
++              "text": "Okay, I'll take it.",
++              "score": 7,
++              "comment": "还没试就决定买，容易买错尺码。"
++            },
++            {
++              "text": "Try what?",
++              "score": 3,
++              "comment": "没听清 try it on 这个词组，说明它还没掌握。"
++            },
++            {
++              "text": "It's too expensive.",
++              "score": 0,
++              "comment": "对方在问要不要试穿，你却跳到了价格，对话错位。"
++            }
+           ]
+         },
+         {
+-          "npc": "That's right. It's about ten minutes on foot. By the way, it closes at five.",
+-          "hint": "确认时长用 So about ten minutes?；致谢可说 That's very kind of you。",
+-          "keywords": ["ten", "minutes", "thank", "kind", "walk"],
++          "npc": "How does it fit?",
++          "hint": "太小是 a bit tight，太大是 a bit loose，换码用 exchange ... for ...。",
++          "keywords": [
++            "tight",
++            "exchange",
++            "larger",
++            "size",
++            "bigger"
++          ],
+           "options": [
+-            {"text": "Ten minutes, got it. That's very kind of you, thanks a lot!", "score": 10, "comment": "确认信息 + 真诚致谢，标准收尾。"},
+-            {"text": "Thank you very much.", "score": 7, "comment": "礼貌到位，但没回应十分钟和闭馆时间这两条信息。"},
+-            {"text": "Ten minutes is too long.", "score": 3, "comment": "抱怨对方的好意，容易让对话尴尬。"},
+-            {"text": "Okay, I will run.", "score": 0, "comment": "没有回应对方提醒的闭馆时间，也丢了道谢环节。"}
++            {
++              "text": "It's a bit tight. Could I exchange it for a larger size?",
++              "score": 10,
++              "comment": "先描述问题再提出请求，语气礼貌，店员一听就懂。"
++            },
++            {
++              "text": "It's small.",
++              "score": 7,
++              "comment": "意思到了，但没提出换码，店员还得追问一句。"
++            },
++            {
++              "text": "I don't know, maybe good.",
++              "score": 3,
++              "comment": "含糊回答会让试穿环节白走一趟。"
++            },
++            {
++              "text": "Yes, I like the colour.",
++              "score": 0,
++              "comment": "对方问合不合身，你回答颜色，属于答非所问。"
++            }
+           ]
+         }
+       ]
+@@ -220,45 +741,133 @@
+         {
+           "npc": "Thanks for coming in. Could you tell me a little about yourself?",
+           "hint": "自我介绍用 I'm a ... student majoring in ...，先给身份再给亮点。",
+-          "keywords": ["student", "major", "study", "i'm", "university"],
++          "keywords": [
++            "student",
++            "major",
++            "study",
++            "i'm",
++            "university"
++          ],
+           "options": [
+-            {"text": "I'm a second-year student majoring in AI, and I've built two small Python projects.", "score": 10, "comment": "身份 + 专业 + 成果，结构清楚，一句话就让面试官有得追问。"},
+-            {"text": "My name is Jiang Kai and I am twenty years old.", "score": 7, "comment": "信息没错，但太像表格填写，没体现与岗位相关的亮点。"},
+-            {"text": "I am a very hard-working person.", "score": 3, "comment": "只有形容词没有例子，说服力弱。"},
+-            {"text": "What do you want to know?", "score": 0, "comment": "把问题推回给面试官，显得没有准备。"}
++            {
++              "text": "I'm a second-year student majoring in AI, and I've built two small Python projects.",
++              "score": 10,
++              "comment": "身份 + 专业 + 成果，结构清楚，一句话就让面试官有得追问。"
++            },
++            {
++              "text": "My name is Jiang Kai and I am twenty years old.",
++              "score": 7,
++              "comment": "信息没错，但太像表格填写，没体现与岗位相关的亮点。"
++            },
++            {
++              "text": "I am a very hard-working person.",
++              "score": 3,
++              "comment": "只有形容词没有例子，说服力弱。"
++            },
++            {
++              "text": "What do you want to know?",
++              "score": 0,
++              "comment": "把问题推回给面试官，显得没有准备。"
++            }
+           ]
+         },
+         {
+           "npc": "Interesting. Why do you want to work with us?",
+           "hint": "动机题公式：贵公司的某点 + 我的某点 + 因此匹配。",
+-          "keywords": ["because", "company", "team", "learn", "interested"],
++          "keywords": [
++            "because",
++            "company",
++            "team",
++            "learn",
++            "interested"
++          ],
+           "options": [
+-            {"text": "I've followed your product for a year, and I'd like to learn how a small team ships features so fast.", "score": 10, "comment": "既做了功课又说明自己想学什么，动机具体可信。"},
+-            {"text": "Because I need a job.", "score": 7, "comment": "诚实但太单薄，容易让人觉得你只看重收入。"},
+-            {"text": "Because your company is famous.", "score": 3, "comment": "夸奖太空泛，任何公司都能套用。"},
+-            {"text": "I don't know, I just applied.", "score": 0, "comment": "等于承认没有动机，是面试中的致命回答。"}
++            {
++              "text": "I've followed your product for a year, and I'd like to learn how a small team ships features so fast.",
++              "score": 10,
++              "comment": "既做了功课又说明自己想学什么，动机具体可信。"
++            },
++            {
++              "text": "Because I need a job.",
++              "score": 7,
++              "comment": "诚实但太单薄，容易让人觉得你只看重收入。"
++            },
++            {
++              "text": "Because your company is famous.",
++              "score": 3,
++              "comment": "夸奖太空泛，任何公司都能套用。"
++            },
++            {
++              "text": "I don't know, I just applied.",
++              "score": 0,
++              "comment": "等于承认没有动机，是面试中的致命回答。"
++            }
+           ]
+         },
+         {
+           "npc": "What would you say is your greatest strength?",
+           "hint": "优势题要配一个具体例子：I'm good at ... For example, ...",
+-          "keywords": ["good at", "example", "debug", "team", "patient"],
++          "keywords": [
++            "good at",
++            "example",
++            "debug",
++            "team",
++            "patient"
++          ],
+           "options": [
+-            {"text": "I'm good at debugging. Last month I traced a data bug that had troubled our team for a week.", "score": 10, "comment": "优势 + 实例 + 结果，是这类问题最有说服力的答法。"},
+-            {"text": "I'm a quick learner.", "score": 7, "comment": "常见答案，缺少证据支撑。"},
+-            {"text": "I have no weaknesses, so I'm perfect.", "score": 3, "comment": "答非所问，还把优势说得不可信。"},
+-            {"text": "Can I skip this question?", "score": 0, "comment": "拒绝回答核心问题，会被认为准备不足。"}
++            {
++              "text": "I'm good at debugging. Last month I traced a data bug that had troubled our team for a week.",
++              "score": 10,
++              "comment": "优势 + 实例 + 结果，是这类问题最有说服力的答法。"
++            },
++            {
++              "text": "I'm a quick learner.",
++              "score": 7,
++              "comment": "常见答案，缺少证据支撑。"
++            },
++            {
++              "text": "I have no weaknesses, so I'm perfect.",
++              "score": 3,
++              "comment": "答非所问，还把优势说得不可信。"
++            },
++            {
++              "text": "Can I skip this question?",
++              "score": 0,
++              "comment": "拒绝回答核心问题，会被认为准备不足。"
++            }
+           ]
+         },
+         {
+           "npc": "Good. Do you have any questions for us?",
+           "hint": "反问环节问工作内容或团队协作，比问薪资更能加分。",
+-          "keywords": ["could", "team", "day", "what", "learn"],
++          "keywords": [
++            "could",
++            "team",
++            "day",
++            "what",
++            "learn"
++          ],
+           "options": [
+-            {"text": "Yes, could you describe what a typical day looks like for this role?", "score": 10, "comment": "问岗位日常，既显示认真，也能帮你判断是否合适。"},
+-            {"text": "When can I start?", "score": 7, "comment": "显示积极性，但略显着急，通常等对方先提。"},
+-            {"text": "How much holiday do I get?", "score": 3, "comment": "第一轮面试就问假期，容易给人不重视工作的印象。"},
+-            {"text": "No, I know everything.", "score": 0, "comment": "这句会直接拉低印象分，反问环节几乎等于送分题。"}
++            {
++              "text": "Yes, could you describe what a typical day looks like for this role?",
++              "score": 10,
++              "comment": "问岗位日常，既显示认真，也能帮你判断是否合适。"
++            },
++            {
++              "text": "When can I start?",
++              "score": 7,
++              "comment": "显示积极性，但略显着急，通常等对方先提。"
++            },
++            {
++              "text": "How much holiday do I get?",
++              "score": 3,
++              "comment": "第一轮面试就问假期，容易给人不重视工作的印象。"
++            },
++            {
++              "text": "No, I know everything.",
++              "score": 0,
++              "comment": "这句会直接拉低印象分，反问环节几乎等于送分题。"
++            }
+           ]
+         }
+       ]
+@@ -276,34 +885,99 @@
+         {
+           "npc": "Good morning. What seems to be the problem?",
+           "hint": "描述症状用 I have a sore throat / I've had a fever since Monday。",
+-          "keywords": ["sore throat", "have", "pain", "since", "cough"],
++          "keywords": [
++            "sore throat",
++            "have",
++            "pain",
++            "since",
++            "cough"
++          ],
+           "options": [
+-            {"text": "I have a sore throat and a slight fever.", "score": 10, "comment": "症状说清、程度适中，医生可以直接判断方向。"},
+-            {"text": "I feel bad.", "score": 7, "comment": "太笼统，医生还得逐项追问。"},
+-            {"text": "I think I'm dying.", "score": 3, "comment": "夸张表达会让沟通失焦，也可能让医生误判严重程度。"},
+-            {"text": "The weather is terrible today.", "score": 0, "comment": "没有描述任何症状。"}
++            {
++              "text": "I have a sore throat and a slight fever.",
++              "score": 10,
++              "comment": "症状说清、程度适中，医生可以直接判断方向。"
++            },
++            {
++              "text": "I feel bad.",
++              "score": 7,
++              "comment": "太笼统，医生还得逐项追问。"
++            },
++            {
++              "text": "I think I'm dying.",
++              "score": 3,
++              "comment": "夸张表达会让沟通失焦，也可能让医生误判严重程度。"
++            },
++            {
++              "text": "The weather is terrible today.",
++              "score": 0,
++              "comment": "没有描述任何症状。"
++            }
+           ]
+         },
+         {
+           "npc": "I see. How long have you had the sore throat?",
+           "hint": "持续时间用 for three days 或 since Monday，注意现在完成时。",
+-          "keywords": ["three days", "since", "for", "days"],
++          "keywords": [
++            "three days",
++            "since",
++            "for",
++            "days"
++          ],
+           "options": [
+-            {"text": "For about three days, since Monday.", "score": 10, "comment": "for + 时长、since + 起点都用上了，时态也正确。"},
+-            {"text": "Three days.", "score": 7, "comment": "信息正确，但缺少介词，完整说法是 For three days。"},
+-            {"text": "Yesterday I am sick.", "score": 3, "comment": "时态混乱（应为 I got sick yesterday），时长也没说清。"},
+-            {"text": "I don't remember anything.", "score": 0, "comment": "病程是诊断关键信息，完全不提供会让医生难以下判断。"}
++            {
++              "text": "For about three days, since Monday.",
++              "score": 10,
++              "comment": "for + 时长、since + 起点都用上了，时态也正确。"
++            },
++            {
++              "text": "Three days.",
++              "score": 7,
++              "comment": "信息正确，但缺少介词，完整说法是 For three days。"
++            },
++            {
++              "text": "Yesterday I am sick.",
++              "score": 3,
++              "comment": "时态混乱（应为 I got sick yesterday），时长也没说清。"
++            },
++            {
++              "text": "I don't remember anything.",
++              "score": 0,
++              "comment": "病程是诊断关键信息，完全不提供会让医生难以下判断。"
++            }
+           ]
+         },
+         {
+           "npc": "It's a mild infection. I'll prescribe some medicine. Take it twice a day after meals.",
+           "hint": "听不懂医嘱要当场确认：So twice a day, after meals, right?",
+-          "keywords": ["twice", "after meals", "confirm", "understand", "thank"],
++          "keywords": [
++            "twice",
++            "after meals",
++            "confirm",
++            "understand",
++            "thank"
++          ],
+           "options": [
+-            {"text": "So twice a day after meals, right? And for how many days?", "score": 10, "comment": "复述医嘱并追问疗程，是就医场景最该有的安全意识。"},
+-            {"text": "Okay, thank you, doctor.", "score": 7, "comment": "礼貌，但没有确认剂量与天数，存在吃错药的风险。"},
+-            {"text": "I'll take it whenever I feel bad.", "score": 3, "comment": "与医嘱冲突，自行改剂量很危险。"},
+-            {"text": "I don't need medicine.", "score": 0, "comment": "直接拒绝治疗建议，又没有说明理由。"}
++            {
++              "text": "So twice a day after meals, right? And for how many days?",
++              "score": 10,
++              "comment": "复述医嘱并追问疗程，是就医场景最该有的安全意识。"
++            },
++            {
++              "text": "Okay, thank you, doctor.",
++              "score": 7,
++              "comment": "礼貌，但没有确认剂量与天数，存在吃错药的风险。"
++            },
++            {
++              "text": "I'll take it whenever I feel bad.",
++              "score": 3,
++              "comment": "与医嘱冲突，自行改剂量很危险。"
++            },
++            {
++              "text": "I don't need medicine.",
++              "score": 0,
++              "comment": "直接拒绝治疗建议，又没有说明理由。"
++            }
+           ]
+         }
+       ]
+diff --git a/storage.py b/storage.py
+index c6f7da7..8c090b9 100644
+--- a/storage.py
++++ b/storage.py
+@@ -1,13 +1,15 @@
+-"""存档层：负责 save.json 的读写与解锁逻辑。
++"""存档层：负责 save.json / leaderboard.json / app.log 的读写。
+ 
+ 存档结构（JSON）：
+ {
+-  "app_version": "1.0.0",
+-  "unlocked": ["cafe", "airport"],
++  "app_version": "1.1.0",
++  "unlocked": ["cafe", "campus"],
+   "best_scores": {"cafe": 37},
+   "total_rounds": 5,
+   "last_played": "2026-12-04 10:20:31"
+ }
++排行榜结构（JSON）：按得分率倒序保存前 5 条记录。
++日志结构（TXT）：时间 | 动作 | 详情，一行一条，追加写入。
+ """
+ 
+ import json
+@@ -95,4 +97,58 @@ def unlock_next_scene(data, scenes, scene_id):
+     if next_scene["id"] in data["unlocked"]:
+         return None
+     data["unlocked"].append(next_scene["id"])
+-    return next_scene
+\ No newline at end of file
++    return next_scene
++
++
++# ---------------------------------------------------------------- 排行榜
++
++
++def load_leaderboard():
++    """读排行榜；文件缺失或损坏时返回空列表。"""
++    try:
++        with open(constants.LEADERBOARD_FILE, encoding="utf-8") as file:
++            data = json.load(file)
++    except FileNotFoundError:
++        return []
++    except (json.JSONDecodeError, OSError):
++        print("[提示] 排行榜文件损坏，已重置。")
++        return []
++    return data if isinstance(data, list) else []
++
++
++def add_leaderboard_entry(result, difficulty_name):
++    """写入一条排行榜记录，按得分率、得分倒序保留前 N 条。"""
++    entries = load_leaderboard()
++    rate = result["score"] / result["max_score"] if result["max_score"] else 0
++    entries.append(
++        {
++            "scene": result["scene_name"],
++            "score": result["score"],
++            "max_score": result["max_score"],
++            "rate": round(rate, 3),
++            "difficulty": difficulty_name,
++            "mode": result["mode_name"],
++            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
++        }
++    )
++    entries.sort(key=lambda item: (item.get("rate", 0), item.get("score", 0)), reverse=True)
++    entries = entries[: constants.LEADERBOARD_SIZE]
++    try:
++        with open(constants.LEADERBOARD_FILE, "w", encoding="utf-8") as file:
++            json.dump(entries, file, ensure_ascii=False, indent=2)
++    except OSError as error:
++        print(f"[提示] 排行榜写入失败：{error}")
++    return entries
++
++
++# ---------------------------------------------------------------- 操作日志
++
++
++def append_log(action, detail=""):
++    """把关键操作追加到 app.log，带时间戳；写日志失败不影响游戏主流程。"""
++    line = "{} | {} | {}\n".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), action, detail)
++    try:
++        with open(constants.LOG_FILE, "a", encoding="utf-8") as file:
++            file.write(line)
++    except OSError:
++        pass
+\ No newline at end of file
+diff --git a/ui.py b/ui.py
+index f24f49d..a78b123 100644
+--- a/ui.py
++++ b/ui.py
+@@ -1,4 +1,4 @@
+-"""终端界面小工具：分隔线、标题、配色、英文自动换行。
++"""终端界面小工具：分隔线、标题、配色、中英文混排对齐、英文自动换行。
+ 
+ 控制台颜色属于"锦上添花"的功能：Windows 旧版控制台不支持 ANSI 转义时，
+ _enable_ansi() 会失败并被 try/except 吞掉，此时 color() 原样返回文本，
+@@ -7,6 +7,7 @@ _enable_ansi() 会失败并被 try/except 吞掉，此时 color() 原样返回
+ 
+ import os
+ import textwrap
++import unicodedata
+ 
+ from constants import LINE_WIDTH
+ 
+@@ -73,4 +74,17 @@ def wrap(text, indent="   ", width=LINE_WIDTH):
+         initial_indent=indent,
+         subsequent_indent=indent,
+         break_long_words=False,
+-    )
+\ No newline at end of file
++    )
++
++
++def display_width(text):
++    """计算显示宽度：中文/全角字符占 2 格，英文占 1 格。"""
++    width = 0
++    for char in text:
++        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
++    return width
++
++
++def pad(text, width):
++    """按显示宽度右侧补空格，让中英文混排的表格能对齐。"""
++    return text + " " * max(0, width - display_width(text))
+\ No newline at end of file

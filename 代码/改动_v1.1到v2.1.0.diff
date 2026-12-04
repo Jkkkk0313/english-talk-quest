@@ -1,0 +1,2435 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..81148d8
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,11 @@
++.git
++.gitignore
++文档
++*.zip
++__pycache__
++*.pyc
++web/data
++deploy/data
++deploy/.env
++*.log
++.DS_Store
+\ No newline at end of file
+diff --git a/.gitignore b/.gitignore
+index 38892e2..58cc0e7 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2,4 +2,8 @@ __pycache__/
+ *.pyc
+ save.json
+ leaderboard.json
+-app.log
+\ No newline at end of file
++app.log
++# 网站版运行数据与密钥
++web/data/
++deploy/data/
++deploy/.env
+diff --git a/README.md b/README.md
+index f3a8a84..ab86941 100644
+--- a/README.md
++++ b/README.md
+@@ -2,9 +2,24 @@
+ 
+ 《Python程序设计》期末大作业 · 选题 70 号「英语对话练习游戏」
+ 
+-一个在终端里运行的英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
++一个英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
+ 可以"挑一句"也可以"自己写一句"，程序即时打分、逐句纠错，成绩自动存档并计入排行榜。
+ 
++项目有两套入口，共用同一份题库与规则：
++
++- **网站版（v2.0）**：FastAPI + 原生前端，手机电脑都能打开，带 REST 接口，可部署到云服务器。
++- **终端版（v1.1）**：纯标准库命令行程序，`python main.py` 直接跑，期末作业的原始交付形态。
++
++## 网站版快速开始
++
++```bash
++pip install -r web/requirements.txt
++python -m uvicorn web.app:app --reload --port 8000
++```
++
++打开 <http://127.0.0.1:8000> 即可游玩，接口文档在 `/docs`。
++部署到云服务器、加域名与 HTTPS、开放的 API 清单，见 [部署说明.md](部署说明.md)。
++
+ ## 运行环境
+ 
+ - Python 3.8 及以上（开发环境 Python 3.13）
+@@ -33,6 +48,19 @@ Windows 下如遇中文乱码，可先执行 `chcp 65001` 再运行。
+ ├── ui.py          终端显示（分隔线、配色、中英文对齐、英文折行）
+ ├── constants.py   全局常量（计分、难度、文件路径、AI 配置）
+ ├── scenes.json    场景与台词数据（8 个场景 / 27 轮对话）
++├── web/           网站版
++│   ├── app.py         FastAPI 应用：REST 接口、会话管理、静态页面挂载
++│   ├── game_core.py   与 CLI 共用的判分规则（选项判分、自由输入判分、星级）
++│   ├── static/        index.html / style.css / app.js（移动优先单页）
++│   └── requirements.txt
++├── deploy/        云服务器部署
++│   ├── Dockerfile
++│   ├── docker-compose.yml
++│   ├── nginx.conf     域名 + 反代 + HTTPS
++│   ├── deploy.sh      一键部署脚本
++│   └── .env.example   密钥与口令模板
++├── 部署说明.md
++├── 文档/          实现报告、玩家说明书、答辩准备手册、同伴试玩反馈表
+ ├── save.json      存档（首次运行自动生成）
+ ├── leaderboard.json  排行榜（首次结算后生成）
+ └── app.log        操作日志（追加写入）
+@@ -76,6 +104,24 @@ python main.py
+ 未配置时主菜单仍显示入口，进入后提示配置方法，离线玩法不受任何影响；
+ 所有网络异常都会被捕获并提示"本局继续使用离线模式"，不会导致程序崩溃。
+ 
++## 网站版接口
++
++业务接口需要请求头 `X-Player-Id`（前端自动生成并存在 localStorage）。
++
++| 方法 | 路径 | 说明 |
++| --- | --- | --- |
++| GET | `/api/meta` | 版本、场景数、难度档位、AI 是否可用 |
++| GET | `/api/scenes` | 场景列表、解锁状态、最高分 |
++| POST | `/api/session` | 开局 `{scene_id, difficulty, mode}` |
++| POST | `/api/answer` | 答题 `{session_id, choice_index}` 或 `{session_id, text}` |
++| GET | `/api/progress` | 我的进度 |
++| GET | `/api/leaderboard` | 排行榜前 20 |
++| POST | `/api/ai/review` | 大模型点评一句回答 |
++| POST | `/api/ai/roleplay` | 大模型扮演 NPC 自由对话 |
++| POST | `/api/ai/scene` | 按主题生成新场景 |
++
++AI 接口"配了才开"：`deploy/.env` 填了 `ARK_API_KEY` 才可用，否则返回 503，主流程不受影响。
++
+ ## 数据文件
+ 
+ - `scenes.json`：场景、台词、选项、点评、关键词，全部离线存储；新增场景只需追加一个对象。
+@@ -90,6 +136,14 @@ python main.py
+   操作日志、AI 陪练与逐句点评、`h` 帮助；场景扩充到 8 个并按难度重排解锁顺序；
+   修复 v1.0 中中文场景名在列表里对不齐的问题（`ui.pad`）；补充"输入非法值不崩溃"的统一入口。
+ 
++- **v2.0.0**（2026-12-04）：新增网站版。FastAPI 提供 REST 接口与会话管理，前端为移动优先单页，
++  手机和电脑都能访问；进度按玩家 ID 落盘；接入 `review / roleplay / scene` 三个大模型接口，
++  补充 Docker 与云服务器部署方案。
++
++## 仓库
++
++<https://github.com/Jkkkk0313/english-talk-quest>
++
+ ## 作者
+ 
+ 江开 · 青岛城市学院 人工智能 262 班
+\ No newline at end of file
+diff --git a/deploy/.env.example b/deploy/.env.example
+new file mode 100644
+index 0000000..7095122
+--- /dev/null
++++ b/deploy/.env.example
+@@ -0,0 +1,19 @@
++# 云服务器上的环境变量，复制成 .env 后按需填写
++# cp .env.example .env
++
++# ---- 大模型增强（不填也能完整离线游玩，只是 AI 按钮会自动关闭）----
++# 火山方舟控制台拿到密钥后填这里；也支持任意 OpenAI 兼容服务
++ARK_API_KEY=
++ARK_MODEL=doubao-seed-1-6-250615
++
++# 换服务时只改这一行即可，例如：
++# DeepSeek  https://api.deepseek.com/chat/completions
++# 通义千问  https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
++# OpenAI    https://api.openai.com/v1/chat/completions
++AI_BASE_URL=https://ark.cn-beijing.volces.com/api/v3/chat/completions
++
++# 每个玩家每小时最多调用多少次 AI，防止接口被刷
++AI_LIMIT_PER_HOUR=40
++
++# ---- 数据目录（容器内固定）----
++DATA_DIR=/app/web/data
+\ No newline at end of file
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+new file mode 100644
+index 0000000..4108be6
+--- /dev/null
++++ b/deploy/Dockerfile
+@@ -0,0 +1,25 @@
++# 构建上下文是仓库根目录：docker build -f deploy/Dockerfile .
++FROM python:3.12-slim
++
++ENV PYTHONDONTWRITEBYTECODE=1 \
++    PYTHONUNBUFFERED=1 \
++    TZ=Asia/Shanghai
++
++WORKDIR /app
++
++# 先装依赖，利用 Docker 层缓存：只改 Python 代码时不会重装
++COPY web/requirements.txt /app/web/requirements.txt
++RUN pip install --no-cache-dir -r /app/web/requirements.txt
++
++# 复制程序本体：CLI 版模块与 Web 版共用 scenes.json / grammar.py / constants.py
++COPY constants.py grammar.py scenes.json /app/
++COPY web /app/web
++
++RUN mkdir -p /app/web/data
++
++EXPOSE 8000
++
++HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
++    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/meta', timeout=4)"
++
++CMD ["uvicorn", "web.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+\ No newline at end of file
+diff --git a/deploy/deploy.sh b/deploy/deploy.sh
+new file mode 100644
+index 0000000..15ca260
+--- /dev/null
++++ b/deploy/deploy.sh
+@@ -0,0 +1,76 @@
++#!/usr/bin/env bash
++# 云服务器一键部署脚本（Ubuntu / Debian / Alibaba Cloud Linux / CentOS 均可）
++# 用法：在仓库根目录执行  bash deploy/deploy.sh
++set -euo pipefail
++
++cd "$(dirname "$0")/.."
++ROOT="$(pwd)"
++echo "== 项目目录：$ROOT"
++
++# ---------- 1. 检查 Docker ----------
++if ! command -v docker >/dev/null 2>&1; then
++  echo "== 未检测到 Docker"
++  read -r -p "现在自动安装 Docker？[y/N] " answer
++  if [[ "${answer:-N}" =~ ^[Yy]$ ]]; then
++    if command -v apt-get >/dev/null 2>&1; then
++      curl -fsSL https://get.docker.com | sh
++    elif command -v dnf >/dev/null 2>&1; then
++      dnf install -y docker-ce docker-ce-cli containerd.io || curl -fsSL https://get.docker.com | sh
++    elif command -v yum >/dev/null 2>&1; then
++      yum install -y docker || curl -fsSL https://get.docker.com | sh
++    else
++      echo "!! 无法识别包管理器，请手动安装 Docker 后重试"; exit 1
++    fi
++    systemctl enable --now docker
++  else
++    echo "!! 已取消，请先安装 Docker"; exit 1
++  fi
++fi
++
++if ! docker compose version >/dev/null 2>&1; then
++  echo "!! 缺少 docker compose 插件，正在安装"
++  if command -v apt-get >/dev/null 2>&1; then
++    apt-get update && apt-get install -y docker-compose-plugin
++  else
++    yum install -y docker-compose-plugin || dnf install -y docker-compose-plugin
++  fi
++fi
++
++# ---------- 2. 准备环境变量 ----------
++cd "$ROOT/deploy"
++if [[ ! -f .env ]]; then
++  cp .env.example .env
++  echo "== 已生成 deploy/.env（AI 接口留空也能正常玩，后续想开 AI 再填）"
++fi
++mkdir -p data
++
++# ---------- 3. 构建并启动 ----------
++echo "== 构建镜像并启动容器"
++docker compose up -d --build
++
++sleep 3
++if curl -fsS http://127.0.0.1:8000/api/meta >/dev/null; then
++  echo "== 服务已启动"
++else
++  echo "!! 健康检查失败，查看日志：docker compose logs -f"
++  exit 1
++fi
++
++# ---------- 4. 打印访问方式 ----------
++PUBLIC_IP="$(curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null || echo '你的服务器公网IP')"
++cat <<EOF
++
++========================================
++ 电脑访问：http://$PUBLIC_IP:8000
++ 手机访问：http://$PUBLIC_IP:8000   （同一网络或任意网络都可以）
++ API 文档：http://$PUBLIC_IP:8000/docs
++========================================
++
++如果打不开，先确认云服务器安全组放行了 TCP 8000（或 80）。
++
++常用命令：
++  docker compose logs -f        查看日志
++  docker compose restart        重启
++  docker compose down           停止
++  docker compose up -d --build  改代码后重新部署
++EOF
+\ No newline at end of file
+diff --git a/deploy/docker-compose.yml b/deploy/docker-compose.yml
+new file mode 100644
+index 0000000..8ba04f2
+--- /dev/null
++++ b/deploy/docker-compose.yml
+@@ -0,0 +1,15 @@
++services:
++  web:
++    build:
++      context: ..
++      dockerfile: deploy/Dockerfile
++    image: english-talk-quest:2.0
++    container_name: etq-web
++    restart: unless-stopped
++    ports:
++      - "8000:8000"
++    env_file:
++      - .env
++    volumes:
++      # 进度与排行榜落在宿主机 deploy/data，容器重建也不丢
++      - ./data:/app/web/data
+\ No newline at end of file
+diff --git a/deploy/nginx.conf b/deploy/nginx.conf
+new file mode 100644
+index 0000000..8d3ef00
+--- /dev/null
++++ b/deploy/nginx.conf
+@@ -0,0 +1,20 @@
++server {
++    listen 80;
++    server_name _;
++
++    client_max_body_size 2m;
++
++    gzip on;
++    gzip_min_length 1024;
++    gzip_types text/plain text/css application/javascript application/json image/svg+xml;
++
++    location / {
++        proxy_pass http://127.0.0.1:8000;
++        proxy_http_version 1.1;
++        proxy_set_header Host $host;
++        proxy_set_header X-Real-IP $remote_addr;
++        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
++        proxy_set_header X-Forwarded-Proto $scheme;
++        proxy_read_timeout 60s;
++    }
++}
+\ No newline at end of file
+diff --git a/web/ai_client.py b/web/ai_client.py
+new file mode 100644
+index 0000000..be7c796
+--- /dev/null
++++ b/web/ai_client.py
+@@ -0,0 +1,169 @@
++"""大模型增强（Web 版）：逐句点评、NPC 角色扮演、生成新场景。
++
++接的是 OpenAI 兼容的 /chat/completions 协议，所以火山方舟、DeepSeek、通义、
++OpenAI 都能用，换服务只改环境变量，不改代码：
++
++    AI_BASE_URL=https://ark.cn-beijing.volces.com/api/v3/chat/completions
++    ARK_API_KEY=你的密钥
++    ARK_MODEL=doubao-seed-1-6-250615
++
++没配密钥时 available() 为 False，所有 AI 接口返回 503，离线玩法不受任何影响。
++"""
++
++import json
++import os
++import urllib.error
++import urllib.request
++
++import content
++
++DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
++DEFAULT_MODEL = "doubao-seed-1-6-250615"
++TIMEOUT = 25
++
++
++class AiError(RuntimeError):
++    """上游模型调用失败，由接口层翻译成 502。"""
++
++
++def api_key():
++    return os.environ.get("ARK_API_KEY") or os.environ.get("OPENAI_API_KEY") or ""
++
++
++def model():
++    return os.environ.get("ARK_MODEL") or DEFAULT_MODEL
++
++
++def base_url():
++    return os.environ.get("AI_BASE_URL") or DEFAULT_BASE_URL
++
++
++def available():
++    return bool(api_key())
++
++
++def chat(messages, temperature=0.7, max_tokens=500):
++    """调用一次对话补全，返回纯文本；失败抛 AiError。"""
++    if not available():
++        raise AiError("未配置 API Key")
++
++    payload = {
++        "model": model(),
++        "messages": messages,
++        "temperature": temperature,
++        "max_tokens": max_tokens,
++    }
++    request = urllib.request.Request(
++        base_url(),
++        data=json.dumps(payload).encode("utf-8"),
++        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key()}"},
++        method="POST",
++    )
++    try:
++        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
++            data = json.loads(response.read().decode("utf-8"))
++        return data["choices"][0]["message"]["content"].strip()
++    except urllib.error.HTTPError as error:
++        detail = error.read().decode("utf-8", "ignore")[:200]
++        raise AiError(f"模型返回 {error.code}：{detail}")
++    except (urllib.error.URLError, TimeoutError, OSError) as error:
++        raise AiError(f"网络异常：{error}")
++    except (KeyError, IndexError, ValueError) as error:
++        raise AiError(f"返回格式异常：{error}")
++
++
++def review(scene_name, npc_line, answer, reference=""):
++    """点评一句回答。"""
++    system = (
++        "你是中国大学英语口语课的助教。用中文点评学生的英文回答，80 字以内，"
++        "先表扬一个具体优点，再给一条可执行的改进建议，最后给一句更地道的表达。"
++        "不要用 Markdown，不要换行。"
++    )
++    user = f"场景：{scene_name}\n对方说：{npc_line}\n学生回答：{answer}\n参考说法：{reference}"
++    return chat([{"role": "system", "content": system}, {"role": "user", "content": user}])
++
++
++def roleplay(scene, history):
++    """以 NPC 身份继续自由对话，history 为 [{role, content}]。"""
++    system = (
++        f"You are {scene['npc']} in this situation: {scene['setting']}. "
++        "The user is practising spoken English. Reply in English, at most two sentences, "
++        "stay in character, and end with a short question. "
++        f"Scene goal: {scene['goal']}"
++    )
++    messages = [{"role": "system", "content": system}] + history[-10:]
++    return chat(messages, temperature=0.8, max_tokens=220)
++
++
++SCENE_PROMPT = (
++    "你是英语口语教材编写者。只输出一个 JSON 对象，不要任何解释文字。结构："
++    '{"id":"英文小写标识","name":"中文场景名","name_en":"英文场景名","icon":"一个 emoji",'
++    '"level":难度整数,"setting":"中文情境描述","goal":"中文练习目标","npc":"NPC 英文身份",'
++    '"turns":[{"npc":"NPC 英文台词","hint":"中文提示","keywords":["关键词1","关键词2"],'
++    '"options":[{"text":"英文回应","score":10,"comment":"中文点评"},{"text":"...","score":7,"comment":"..."},'
++    '{"text":"...","score":3,"comment":"..."},{"text":"...","score":0,"comment":"..."}]}]}。'
++    "要求：3 轮对话；每轮 4 个选项；分值只能是 10、7、3、0 且各一条；"
++    "keywords 是回答里应该出现的关键词，2 到 3 个；comment 用中文，一句话。"
++)
++
++
++def generate_scene(theme, level=2):
++    """按主题生成一个场景，结构不合法直接抛错，绝不把坏数据写进题库。"""
++    raw = chat(
++        [{"role": "system", "content": SCENE_PROMPT}, {"role": "user", "content": f"主题：{theme}；难度：{level}（1 简单 3 较难）"}],
++        temperature=0.9,
++        max_tokens=1600,
++    )
++    text = raw.strip()
++    if text.startswith("```"):
++        text = text.strip("`")
++        if text.lower().startswith("json"):
++            text = text[4:]
++    start, end = text.find("{"), text.rfind("}")
++    if start == -1 or end == -1:
++        raise AiError("模型没有返回 JSON")
++    try:
++        scene = json.loads(text[start : end + 1])
++    except json.JSONDecodeError as error:
++        raise AiError(f"JSON 解析失败：{error}")
++
++    scene = normalize_scene(scene, theme, level)
++    if not content._valid_scene(scene):
++        raise AiError("生成的场景缺少必要字段")
++    return scene
++
++
++def normalize_scene(scene, theme="", level=2):
++    """补齐缺省字段并把分值归一到 10/7/3/0，容忍模型的小幅跑偏。"""
++    if not isinstance(scene, dict):
++        raise AiError("生成的不是 JSON 对象")
++
++    scene.setdefault("name", f"AI 场景：{theme}" if theme else "AI 生成场景")
++    scene.setdefault("name_en", "AI Generated Scene")
++    scene.setdefault("icon", "🤖")
++    scene.setdefault("level", level)
++    scene.setdefault("setting", "由大模型生成的练习场景")
++    scene.setdefault("goal", "自由练习")
++    scene.setdefault("npc", "Partner")
++    scene.setdefault("turns", [])
++
++    for index, turn in enumerate(scene["turns"]):
++        if not isinstance(turn, dict):
++            continue
++        turn.setdefault("npc", "Hello!")
++        turn.setdefault("hint", "按场景自然回应即可")
++        turn.setdefault("keywords", [])
++        options = [item for item in turn.get("options") or [] if isinstance(item, dict)]
++        for position, option in enumerate(options):
++            option.setdefault("text", f"Option {position + 1}")
++            option.setdefault("comment", "按场景语境判断。")
++            try:
++                option["score"] = int(option.get("score", 0))
++            except (TypeError, ValueError):
++                option["score"] = 0
++        # 分值统一成 10/7/3/0：按模型给的相对高低重排，避免出现 8、5 这类分数
++        options.sort(key=lambda item: item["score"], reverse=True)
++        for option, score in zip(options, (10, 7, 3, 0)):
++            option["score"] = score
++        turn["options"] = options
++    return scene
+\ No newline at end of file
+diff --git a/web/app.py b/web/app.py
+new file mode 100644
+index 0000000..e9862a9
+--- /dev/null
++++ b/web/app.py
+@@ -0,0 +1,536 @@
++"""Web 版：FastAPI 后端 + 原生前端。
++
++启动方式（开发）：
++    uvicorn web.app:app --reload --port 8000
++访问 http://127.0.0.1:8000
++
++生产部署见仓库根目录《部署说明.md》。
++"""
++
++import json
++import os
++import re
++import secrets
++import sys
++import threading
++import time
++from datetime import datetime
++from pathlib import Path
++
++from fastapi import FastAPI, Header, HTTPException, Request
++from fastapi.responses import FileResponse, JSONResponse
++from fastapi.staticfiles import StaticFiles
++from pydantic import BaseModel, Field
++
++# 复用 CLI 版的常量、语法规则和场景数据，保持单一数据源
++ROOT = Path(__file__).resolve().parent.parent
++HERE = Path(__file__).resolve().parent
++for path in (ROOT, HERE):
++    if str(path) not in sys.path:
++        sys.path.insert(0, str(path))
++
++import constants  # noqa: E402
++import content  # noqa: E402
++import grammar  # noqa: E402
++import game_core  # noqa: E402
++import ai_client  # noqa: E402
++
++WEB_VERSION = "2.1.0"
++SCENES_FILE = Path(os.environ.get("SCENES_FILE", ROOT / "scenes.json"))
++DATA_DIR = Path(os.environ.get("DATA_DIR", Path(__file__).resolve().parent / "data"))
++DATA_DIR.mkdir(parents=True, exist_ok=True)
++PROGRESS_FILE = DATA_DIR / "progress.json"
++LEADERBOARD_FILE = DATA_DIR / "leaderboard.json"
++AI_SCENES_FILE = DATA_DIR / "ai_scenes.json"
++SESSION_TTL = 2 * 3600          # 会话保留 2 小时
++LEADERBOARD_SIZE = 20
++AI_LIMIT_PER_HOUR = int(os.environ.get("AI_LIMIT_PER_HOUR", "40"))
++
++app = FastAPI(title="英语对话练习游戏 API", version=WEB_VERSION, description="场景对话练习的 REST 接口，含大模型点评、角色扮演与场景生成。")
++app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"), name="static")
++
++_lock = threading.Lock()
++_sessions = {}
++_ai_hits = {}
++
++
++# ---------------------------------------------------------------- 数据加载
++
++
++def load_scenes():
++    """读场景文件；损坏时返回空列表，由接口返回 503。"""
++    try:
++        with open(SCENES_FILE, encoding="utf-8") as file:
++            raw = json.load(file)
++    except (OSError, json.JSONDecodeError):
++        return []
++    scenes = raw.get("scenes") if isinstance(raw, dict) else None
++    return scenes if isinstance(scenes, list) else []
++
++
++SCENES = load_scenes()
++SCENE_INDEX = {scene["id"]: scene for scene in SCENES}
++
++
++def read_json(path, default):
++    try:
++        with open(path, encoding="utf-8") as file:
++            return json.load(file)
++    except (OSError, json.JSONDecodeError):
++        return default
++
++
++def write_json(path, data):
++    """原子写入，避免进程被杀时留下半个 JSON 文件。"""
++    temp = path.with_suffix(".tmp")
++    with open(temp, "w", encoding="utf-8") as file:
++        json.dump(data, file, ensure_ascii=False, indent=2)
++    temp.replace(path)
++
++
++def merge_ai_scenes():
++    """把大模型生成的场景并入题库。AI 场景默认解锁，生成后立刻能玩。"""
++    saved = read_json(AI_SCENES_FILE, [])
++    if not isinstance(saved, list):
++        return
++    for scene in saved:
++        if not isinstance(scene, dict) or scene.get("id") in SCENE_INDEX:
++            continue
++        if not content._valid_scene(scene):
++            continue
++        scene["ai"] = True
++        SCENES.append(scene)
++        SCENE_INDEX[scene["id"]] = scene
++
++
++merge_ai_scenes()
++
++
++def default_progress():
++    return {"unlocked": [SCENES[0]["id"]] if SCENES else [], "best_scores": {}, "total_rounds": 0, "last_played": ""}
++
++
++def get_progress(player_id):
++    data = read_json(PROGRESS_FILE, {})
++    progress = data.get(player_id)
++    if not isinstance(progress, dict):
++        progress = default_progress()
++    progress.setdefault("unlocked", default_progress()["unlocked"])
++    progress.setdefault("best_scores", {})
++    progress.setdefault("total_rounds", 0)
++    progress.setdefault("last_played", "")
++    return progress
++
++
++def save_progress(player_id, progress):
++    data = read_json(PROGRESS_FILE, {})
++    data[player_id] = progress
++    write_json(PROGRESS_FILE, data)
++
++
++# ---------------------------------------------------------------- 请求模型
++
++
++class SessionRequest(BaseModel):
++    scene_id: str
++    difficulty: str = Field(default=constants.DEFAULT_DIFFICULTY, pattern="^[123]$")
++    mode: str = Field(default="choice", pattern="^(choice|typing)$")
++
++
++class AnswerRequest(BaseModel):
++    session_id: str
++    choice_index: int | None = None
++    text: str | None = None
++
++
++class AiReviewRequest(BaseModel):
++    scene_id: str
++    npc_line: str
++    answer: str
++    reference: str = ""
++
++
++class AiRoleplayRequest(BaseModel):
++    scene_id: str
++    messages: list[dict]
++
++
++class AiSceneRequest(BaseModel):
++    theme: str
++    level: int = 2
++
++
++# ---------------------------------------------------------------- 工具函数
++
++
++def require_player(player_id):
++    if not player_id:
++        raise HTTPException(status_code=400, detail="缺少 X-Player-Id 请求头，前端会自动生成一个")
++
++
++def scene_brief(scene, progress):
++    best = progress["best_scores"].get(scene["id"], 0)
++    full = sum(max(option["score"] for option in turn["options"]) for turn in scene["turns"])
++    return {
++        "id": scene["id"],
++        "name": scene["name"],
++        "name_en": scene["name_en"],
++        "icon": scene["icon"],
++        "level": scene["level"],
++        "goal": scene["goal"],
++        "setting": scene["setting"],
++        "npc": scene["npc"],
++        "turns": len(scene["turns"]),
++        "best": best,
++        "full": full,
++        "ai": bool(scene.get("ai")),
++        "unlocked": scene["id"] in progress["unlocked"] or bool(scene.get("ai")),
++    }
++
++
++def build_turn(session):
++    """生成本轮下发给前端的题目数据（不含分值与点评）。"""
++    scene = SCENE_INDEX[session["scene_id"]]
++    turn = scene["turns"][session["turn_index"]]
++    payload = {
++        "index": session["turn_index"] + 1,
++        "total": len(scene["turns"]),
++        "npc": turn["npc"],
++        "hint": turn["hint"] if session["show_hint"] else None,
++    }
++    if session["mode"] == "choice":
++        items, raw = game_core.pick_options(turn, session["option_count"])
++        session["current_options"] = raw
++        payload["options"] = items
++    else:
++        session["current_options"] = None
++    return payload
++
++
++def session_view(session):
++    return {
++        "session_id": session["id"],
++        "scene_id": session["scene_id"],
++        "scene_name": session["scene_name"],
++        "difficulty": session["difficulty"],
++        "difficulty_name": session["difficulty_name"],
++        "mode": session["mode"],
++        "score": session["score"],
++        "max_score": session["max_score"],
++        "lives": session["lives"],
++        "combo": session["combo"],
++        "best_combo": session["best_combo"],
++        "turn": build_turn(session),
++    }
++
++
++def finish_session(session, player_id):
++    """结算：写进度、排行榜，返回结果体。"""
++    scene = SCENE_INDEX[session["scene_id"]]
++    rate = session["score"] / session["max_score"] if session["max_score"] else 0
++    progress = get_progress(player_id)
++    if session["score"] > progress["best_scores"].get(scene["id"], 0):
++        progress["best_scores"][scene["id"]] = session["score"]
++    progress["total_rounds"] += 1
++    progress["last_played"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
++
++    unlocked = None
++    if rate >= constants.PASS_RATE:
++        ids = [item["id"] for item in SCENES]
++        if scene["id"] in ids:
++            position = ids.index(scene["id"])
++            if position + 1 < len(SCENES) and SCENES[position + 1]["id"] not in progress["unlocked"]:
++                unlocked = SCENES[position + 1]
++                progress["unlocked"].append(unlocked["id"])
++    save_progress(player_id, progress)
++
++    entries = read_json(LEADERBOARD_FILE, [])
++    if not isinstance(entries, list):
++        entries = []
++    entries.append(
++        {
++            "scene": scene["name"],
++            "score": session["score"],
++            "max_score": session["max_score"],
++            "rate": round(rate, 3),
++            "difficulty": session["difficulty_name"],
++            "mode": "自由输入" if session["mode"] == "typing" else "选项",
++            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
++        }
++    )
++    entries.sort(key=lambda item: (item.get("rate", 0), item.get("score", 0)), reverse=True)
++    write_json(LEADERBOARD_FILE, entries[:LEADERBOARD_SIZE])
++
++    return {
++        "finished": True,
++        "scene_name": scene["name"],
++        "score": session["score"],
++        "max_score": session["max_score"],
++        "rate": round(rate, 3),
++        "stars": game_core.rating_stars(rate),
++        "best_combo": session["best_combo"],
++        "passed": rate >= constants.PASS_RATE,
++        "unlocked": {"id": unlocked["id"], "name": unlocked["name"], "icon": unlocked["icon"]} if unlocked else None,
++        "best": progress["best_scores"].get(scene["id"], 0),
++        "records": session["records"],
++    }
++
++
++def cleanup_sessions():
++    now = time.time()
++    expired = [key for key, value in _sessions.items() if now - value["created"] > SESSION_TTL]
++    for key in expired:
++        _sessions.pop(key, None)
++
++
++# ---------------------------------------------------------------- 页面与元信息
++
++
++@app.get("/", include_in_schema=False)
++def index():
++    return FileResponse(Path(__file__).resolve().parent / "static" / "index.html")
++
++
++@app.get("/api/meta")
++def meta():
++    return {
++        "version": WEB_VERSION,
++        "scene_count": len(SCENES),
++        "turn_count": sum(len(scene["turns"]) for scene in SCENES),
++        "ai_enabled": ai_client.available(),
++        "ai_limit": AI_LIMIT_PER_HOUR,
++        "difficulties": [
++            {
++                "key": key,
++                "name": value["name"],
++                "option_count": value["option_count"],
++                "lives": value["lives"],
++                "show_hint": value["show_hint"],
++            }
++            for key, value in constants.DIFFICULTIES.items()
++        ],
++        "pass_rate": constants.PASS_RATE,
++    }
++
++
++@app.get("/api/scenes")
++def list_scenes(x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    progress = get_progress(x_player_id)
++    return {"scenes": [scene_brief(scene, progress) for scene in SCENES]}
++
++
++@app.post("/api/session")
++def create_session(body: SessionRequest, x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    cleanup_sessions()
++    scene = SCENE_INDEX.get(body.scene_id)
++    if not scene:
++        raise HTTPException(status_code=404, detail="场景不存在")
++    progress = get_progress(x_player_id)
++    if scene["id"] not in progress["unlocked"] and not scene.get("ai"):
++        raise HTTPException(status_code=403, detail="该场景尚未解锁，先把前一关练到 60%")
++
++    config = game_core.difficulty_config(body.difficulty)
++    session = {
++        "id": secrets.token_urlsafe(12),
++        "player_id": x_player_id,
++        "scene_id": scene["id"],
++        "scene_name": scene["name"],
++        "difficulty": body.difficulty,
++        "difficulty_name": config["name"],
++        "mode": body.mode,
++        "option_count": config["option_count"],
++        "show_hint": config["show_hint"],
++        "lives": config["lives"],
++        "turn_index": 0,
++        "score": 0,
++        "max_score": 0,
++        "combo": 0,
++        "best_combo": 0,
++        "records": [],
++        "current_options": None,
++        "created": time.time(),
++    }
++    with _lock:
++        _sessions[session["id"]] = session
++    view = session_view(session)
++    view["setting"] = scene["setting"]
++    view["goal"] = scene["goal"]
++    view["npc"] = scene["npc"]
++    return view
++
++
++@app.post("/api/answer")
++def answer(body: AnswerRequest, x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    with _lock:
++        session = _sessions.get(body.session_id)
++    if not session:
++        raise HTTPException(status_code=404, detail="会话已过期，请重新开始一局")
++    if session["player_id"] != x_player_id:
++        raise HTTPException(status_code=403, detail="会话与当前玩家不匹配")
++
++    scene = SCENE_INDEX[session["scene_id"]]
++    turn = scene["turns"][session["turn_index"]]
++
++    if session["mode"] == "choice":
++        if body.choice_index is None:
++            raise HTTPException(status_code=400, detail="选项模式需要传 choice_index")
++        result = game_core.judge_choice(session["current_options"] or [], body.choice_index)
++        if result is None:
++            raise HTTPException(status_code=400, detail="选项下标超出范围")
++    else:
++        text = (body.text or "").strip()
++        if not text:
++            raise HTTPException(status_code=400, detail="提交内容不能为空")
++        if grammar.has_chinese(text):
++            raise HTTPException(status_code=400, detail="这一轮请用英文作答")
++        result = game_core.judge_typing(turn, text)
++
++    session["score"] += result["score"]
++    session["max_score"] += max(option["score"] for option in turn["options"])
++    session["records"].append(
++        {
++            "turn": session["turn_index"] + 1,
++            "npc": turn["npc"],
++            "answer": result["answer"],
++            "score": result["score"],
++            "best": result["best"],
++        }
++    )
++    if result["score"] >= constants.SCORE_BEST:
++        session["combo"] += 1
++        session["best_combo"] = max(session["best_combo"], session["combo"])
++    else:
++        session["combo"] = 0
++    if result["score"] == constants.SCORE_BAD:
++        session["lives"] -= 1
++
++    feedback = {
++        "score": result["score"],
++        "comment": result["comment"],
++        "best": result["best"],
++        "issues": result.get("issues", []),
++        "lives": session["lives"],
++        "combo": session["combo"],
++    }
++
++    session["turn_index"] += 1
++    out_of_lives = session["lives"] <= 0
++    done = session["turn_index"] >= len(scene["turns"]) or out_of_lives
++
++    if done:
++        feedback["result"] = finish_session(session, x_player_id)
++        with _lock:
++            _sessions.pop(session["id"], None)
++        return feedback
++
++    feedback["next"] = session_view(session)
++    return feedback
++
++
++@app.get("/api/progress")
++def get_player_progress(x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    progress = get_progress(x_player_id)
++    total_best = sum(progress["best_scores"].values())
++    return {
++        "unlocked": progress["unlocked"],
++        "best_scores": progress["best_scores"],
++        "total_rounds": progress["total_rounds"],
++        "last_played": progress["last_played"],
++        "total_best": total_best,
++    }
++
++
++@app.get("/api/leaderboard")
++def leaderboard():
++    entries = read_json(LEADERBOARD_FILE, [])
++    return {"entries": entries if isinstance(entries, list) else []}
++
++
++# ---------------------------------------------------------------- 大模型增强
++
++
++def ai_ready(player_id):
++    """AI 接口的统一守卫：没配密钥直接 503，配了就按玩家限流。"""
++    if not ai_client.available():
++        raise HTTPException(status_code=503, detail="服务端没有配置大模型密钥，AI 功能暂不可用，离线练习不受影响")
++    now = time.time()
++    hits = [stamp for stamp in _ai_hits.get(player_id, []) if now - stamp < 3600]
++    if len(hits) >= AI_LIMIT_PER_HOUR:
++        raise HTTPException(status_code=429, detail=f"AI 调用超过每小时 {AI_LIMIT_PER_HOUR} 次，歇一会儿再试")
++    hits.append(now)
++    _ai_hits[player_id] = hits
++
++
++@app.post("/api/ai/review")
++def ai_review(body: AiReviewRequest, x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    ai_ready(x_player_id)
++    scene = SCENE_INDEX.get(body.scene_id)
++    try:
++        text = ai_client.review(scene["name"] if scene else "英语对话", body.npc_line, body.answer, body.reference)
++    except ai_client.AiError as error:
++        raise HTTPException(status_code=502, detail=f"大模型调用失败：{error}")
++    return {"review": text}
++
++
++@app.post("/api/ai/roleplay")
++def ai_roleplay(body: AiRoleplayRequest, x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    ai_ready(x_player_id)
++    scene = SCENE_INDEX.get(body.scene_id)
++    if not scene:
++        raise HTTPException(status_code=404, detail="场景不存在")
++    history = [
++        {"role": item.get("role"), "content": str(item.get("content", ""))[:500]}
++        for item in body.messages[-10:]
++        if isinstance(item, dict) and item.get("role") in ("user", "assistant")
++    ]
++    try:
++        reply = ai_client.roleplay(scene, history)
++    except ai_client.AiError as error:
++        raise HTTPException(status_code=502, detail=f"大模型调用失败：{error}")
++    return {"reply": reply}
++
++
++@app.post("/api/ai/scene")
++def ai_scene(body: AiSceneRequest, x_player_id: str = Header(default="")):
++    require_player(x_player_id)
++    ai_ready(x_player_id)
++    theme = body.theme.strip()
++    if not theme:
++        raise HTTPException(status_code=400, detail="请先写一个主题，比如“在药店买感冒药”")
++    try:
++        scene = ai_client.generate_scene(theme, body.level)
++    except ai_client.AiError as error:
++        raise HTTPException(status_code=502, detail=f"场景生成失败：{error}")
++
++    # 模型爱给重复 id，这里统一去重，避免覆盖已有场景
++    base = re.sub(r"[^a-z0-9]+", "-", str(scene.get("id", "")).lower()).strip("-") or "ai-scene"
++    scene_id, suffix = base, 2
++    while scene_id in SCENE_INDEX:
++        scene_id = f"{base}-{suffix}"
++        suffix += 1
++    scene["id"] = scene_id
++    scene["ai"] = True
++    scene["theme"] = theme
++
++    saved = read_json(AI_SCENES_FILE, [])
++    if not isinstance(saved, list):
++        saved = []
++    saved.append(scene)
++    write_json(AI_SCENES_FILE, saved)
++
++    SCENES.append(scene)
++    SCENE_INDEX[scene_id] = scene
++    return {"scene": scene_brief(scene, get_progress(x_player_id))}
++
++
++@app.exception_handler(404)
++def not_found(request: Request, exc):
++    if request.url.path.startswith("/api"):
++        return JSONResponse(status_code=404, content={"detail": "接口不存在"})
++    return FileResponse(Path(__file__).resolve().parent / "static" / "index.html")
+\ No newline at end of file
+diff --git a/web/game_core.py b/web/game_core.py
+new file mode 100644
+index 0000000..3b0c70c
+--- /dev/null
++++ b/web/game_core.py
+@@ -0,0 +1,80 @@
++"""Web 版核心规则：与 CLI 版共用 scenes.json、grammar.py 和 constants.py。
++
++这一层只做纯函数计算，不碰文件、不碰 HTTP，方便单独测试。
++"""
++
++import difflib
++import random
++
++import constants
++import grammar
++
++
++def pick_options(turn, count):
++    """按难度取前 N 个高分选项并打乱顺序。"""
++    count = max(2, min(count, len(turn["options"])))
++    ranked = sorted(turn["options"], key=lambda item: item["score"], reverse=True)[:count]
++    random.shuffle(ranked)
++    return [{"text": item["text"]} for item in ranked], ranked
++
++
++def judge_choice(options, index):
++    """选项模式判分，options 为 pick_options 返回的原始选项列表。"""
++    if index < 0 or index >= len(options):
++        return None
++    option = options[index]
++    best = max(options, key=lambda item: item["score"])
++    return {
++        "score": option["score"],
++        "comment": option["comment"],
++        "best": best["text"],
++        "answer": option["text"],
++    }
++
++
++def judge_typing(turn, text):
++    """自由输入判分：相似度 + 关键词 + 语法扣分。"""
++    best_option = max(turn["options"], key=lambda item: item["score"])
++    reference = best_option["text"]
++    lowered = text.lower()
++    similarity = difflib.SequenceMatcher(None, lowered, reference.lower()).ratio()
++    hits = sum(1 for keyword in turn["keywords"] if keyword.lower() in lowered)
++
++    if similarity >= 0.7:
++        base, comment = constants.SCORE_BEST, "表达与参考说法高度接近，可以直接用到真实场景里。"
++    elif hits >= 2:
++        base, comment = constants.SCORE_GOOD, "关键信息都说到了，再打磨一下用词会更地道。"
++    elif hits == 1 or similarity >= 0.35:
++        base, comment = constants.SCORE_WEAK, "部分信息对得上，但表达和场景要求还有距离。"
++    else:
++        base, comment = constants.SCORE_BAD, "没抓住本轮的关键信息，先看看参考说法再试。"
++
++    issues = grammar.check(text)
++    penalty = min(len(issues), 3)
++    score = max(0, base - penalty)
++    if penalty:
++        comment += f"（{penalty} 处语法问题，扣 {penalty} 分）"
++
++    return {
++        "score": score,
++        "comment": comment,
++        "best": reference,
++        "answer": text,
++        "issues": [{"wrong": wrong, "right": right, "explain": explain} for wrong, right, explain in issues],
++    }
++
++
++def rating_stars(rate):
++    if rate >= 0.95:
++        return 5
++    if rate >= 0.8:
++        return 4
++    if rate >= 0.65:
++        return 3
++    if rate >= 0.45:
++        return 2
++    return 1
++
++
++def difficulty_config(key):
++    return constants.DIFFICULTIES.get(key, constants.DIFFICULTIES[constants.DEFAULT_DIFFICULTY])
+\ No newline at end of file
+diff --git a/web/requirements.txt b/web/requirements.txt
+new file mode 100644
+index 0000000..da3982b
+--- /dev/null
++++ b/web/requirements.txt
+@@ -0,0 +1,2 @@
++fastapi>=0.110,<1.0
++uvicorn[standard]>=0.27,<1.0
+\ No newline at end of file
+diff --git a/web/static/app.js b/web/static/app.js
+new file mode 100644
+index 0000000..66f1407
+--- /dev/null
++++ b/web/static/app.js
+@@ -0,0 +1,565 @@
++/* 英语对话练习 · 前端逻辑（无框架，直接操作 DOM） */
++
++const KEY_PLAYER = 'etq_player_id';
++
++const state = {
++  meta: null,
++  scenes: [],
++  scene: null,
++  difficulty: '2',
++  mode: 'choice',
++  session: null,
++  sessionSceneId: '',
++  lastResult: null,
++  roleplay: { scene: null, messages: [] },
++  busy: false,
++};
++
++const $ = (id) => document.getElementById(id);
++
++/* ---------------- 基础工具 ---------------- */
++
++function playerId() {
++  let id = localStorage.getItem(KEY_PLAYER);
++  if (!id) {
++    id = (crypto.randomUUID && crypto.randomUUID()) || 'p-' + Date.now() + '-' + Math.random().toString(16).slice(2);
++    localStorage.setItem(KEY_PLAYER, id);
++  }
++  return id;
++}
++
++async function api(path, options = {}) {
++  const headers = Object.assign({ 'X-Player-Id': playerId() }, options.headers || {});
++  if (options.body) headers['Content-Type'] = 'application/json';
++  const response = await fetch(path, { ...options, headers });
++  const data = await response.json().catch(() => ({}));
++  if (!response.ok) {
++    const detail = typeof data.detail === 'string' ? data.detail : '请求失败，请稍后再试';
++    throw new Error(detail);
++  }
++  return data;
++}
++
++let toastTimer = null;
++function toast(message) {
++  const node = $('toast');
++  node.textContent = message;
++  node.classList.remove('hidden');
++  clearTimeout(toastTimer);
++  toastTimer = setTimeout(() => node.classList.add('hidden'), 2400);
++}
++
++// 滚到页面底部，避免新消息被顶栏挡住
++function scrollToBottom() {
++  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
++}
++
++function setView(name) {
++  ['home', 'game', 'result', 'rank', 'me', 'ai'].forEach((view) => {
++    $('view-' + view).classList.toggle('hidden', view !== name);
++  });
++  document.querySelectorAll('.tab').forEach((tab) => {
++    tab.classList.toggle('active', tab.dataset.view === name);
++  });
++  document.querySelector('.tabbar').style.display = (name === 'game' || name === 'ai') ? 'none' : 'flex';
++  window.scrollTo({ top: 0, behavior: 'smooth' });
++}
++
++/* ---------------- 首页 ---------------- */
++
++async function loadMeta() {
++  state.meta = await api('/api/meta');
++  $('subtitle').textContent = `English Talk Quest · v${state.meta.version}`;
++  $('hero-stats').innerHTML = [
++    `<div><b>${state.meta.scene_count}</b>场景</div>`,
++    `<div><b>${state.meta.turn_count}</b>轮对话</div>`,
++    `<div><b>${state.meta.ai_enabled ? '已开' : '未配'}</b>AI 点评</div>`,
++  ].join('');
++  renderDifficultyChips();
++}
++
++function renderDifficultyChips() {
++  const box = $('chips-difficulty');
++  box.innerHTML = '';
++  state.meta.difficulties.forEach((item) => {
++    const button = document.createElement('button');
++    button.className = 'chip' + (item.key === state.difficulty ? ' active' : '');
++    button.textContent = `${item.name} · ${item.option_count} 选项`;
++    button.title = `机会 ${item.lives} 次${item.show_hint ? '，有提示' : '，无提示'}`;
++    button.onclick = () => {
++      state.difficulty = item.key;
++      renderDifficultyChips();
++    };
++    box.appendChild(button);
++  });
++}
++
++async function loadScenes() {
++  const data = await api('/api/scenes');
++  state.scenes = data.scenes;
++  const list = $('scene-list');
++  list.innerHTML = '';
++  state.scenes.forEach((scene) => {
++    const card = document.createElement('div');
++    card.className = 'scene' + (scene.unlocked ? '' : ' locked');
++    const bestText = scene.best ? `最高 ${scene.best}/${scene.full}` : '未开始';
++    card.innerHTML = `
++      <div class="scene-icon">${scene.unlocked ? scene.icon : '🔒'}</div>
++      <div class="scene-main">
++        <div class="scene-name">${scene.name}${scene.ai ? '<span class="tag-ai">AI</span>' : ''}<small>${scene.name_en}</small></div>
++        <div class="scene-meta">
++          <span>${'★'.repeat(scene.level)}${'☆'.repeat(3 - scene.level)}</span>
++          <span>${scene.turns} 轮</span>
++        </div>
++      </div>
++      <div class="scene-best ${scene.best ? '' : 'dim'}">${bestText}</div>`;
++    card.onclick = () => {
++      if (!scene.unlocked) {
++        toast('先练到前一关 60% 才能解锁这里');
++        return;
++      }
++      openSheet(scene);
++    };
++    list.appendChild(card);
++  });
++}
++
++/* ---------------- 设置面板 ---------------- */
++
++function openSheet(scene) {
++  state.scene = scene;
++  $('sheet-title').textContent = scene.name;
++  $('sheet-sub').textContent = scene.name_en;
++  $('sheet-goal').textContent = `目标：${scene.goal}　情境：${scene.setting}`;
++  $('sheet').classList.remove('hidden');
++}
++
++function closeSheet() {
++  $('sheet').classList.add('hidden');
++}
++
++/* ---------------- 游戏 ---------------- */
++
++async function startSession() {
++  if (!state.scene || state.busy) return;
++  state.busy = true;
++  try {
++    const data = await api('/api/session', {
++      method: 'POST',
++      body: JSON.stringify({ scene_id: state.scene.id, difficulty: state.difficulty, mode: state.mode }),
++    });
++    state.session = data;
++    state.sessionSceneId = data.scene_id;
++    closeSheet();
++    $('chat').innerHTML = '';
++    $('answer-area').innerHTML = '';
++    setView('game');
++    $('game-score').textContent = '0 分';
++    $('game-lives').textContent = '❤'.repeat(data.lives);
++    $('progress-bar').style.width = '0%';
++    addSys(`场景：${data.setting}　对手：${data.npc}`);
++    renderTurn(data.turn, true);
++  } catch (error) {
++    toast(error.message);
++  } finally {
++    state.busy = false;
++  }
++}
++
++function addBubble(kind, text, who) {
++  const node = document.createElement('div');
++  node.className = 'bubble ' + kind;
++  if (who) {
++    const label = document.createElement('div');
++    label.className = 'who';
++    label.textContent = who;
++    node.appendChild(label);
++  }
++  node.appendChild(document.createTextNode(text));
++  $('chat').appendChild(node);
++  scrollToBottom();
++  return node;
++}
++
++function addSys(text) {
++  addBubble('sys', text);
++}
++
++function renderTurn(turn, first) {
++  const session = state.session;
++  $('progress-bar').style.width = `${((turn.index - 1) / turn.total) * 100}%`;
++  addBubble('npc', turn.npc, `第 ${turn.index}/${turn.total} 轮`);
++  if (turn.hint) addSys('提示：' + turn.hint);
++
++  const area = $('answer-area');
++  area.innerHTML = '';
++
++  if (session.mode === 'typing') {
++    const box = document.createElement('div');
++    box.className = 'typing-box';
++    const input = document.createElement('textarea');
++    input.placeholder = '用英文回答，写完整句子';
++    input.rows = 2;
++    const send = document.createElement('button');
++    send.className = 'btn primary';
++    send.textContent = '发送';
++    const submit = () => {
++      const text = input.value.trim();
++      if (text) submitAnswer({ text });
++    };
++    send.onclick = submit;
++    input.addEventListener('keydown', (event) => {
++      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
++        event.preventDefault();
++        submit();
++      }
++    });
++    box.appendChild(input);
++    box.appendChild(send);
++    area.appendChild(box);
++    if (!first) setTimeout(() => input.focus(), 150);
++  } else {
++    (turn.options || []).forEach((option, index) => {
++      const button = document.createElement('button');
++      button.className = 'opt';
++      button.innerHTML = `<span class="tag">${'ABCD'[index]}</span>${option.text}`;
++      button.onclick = () => submitAnswer({ choice_index: index });
++      area.appendChild(button);
++    });
++  }
++}
++
++function lockAnswers() {
++  $('answer-area').querySelectorAll('button, textarea').forEach((node) => {
++    node.disabled = true;
++  });
++}
++
++async function submitAnswer(payload) {
++  if (state.busy || !state.session) return;
++  state.busy = true;
++  lockAnswers();
++
++  const chosen = payload.text !== undefined
++    ? payload.text
++    : (state.session.turn.options[payload.choice_index] || {}).text;
++  if (chosen) addBubble('me', chosen);
++
++  try {
++    const data = await api('/api/answer', {
++      method: 'POST',
++      body: JSON.stringify({ session_id: state.session.session_id, ...payload }),
++    });
++
++    $('game-lives').textContent = data.lives > 0 ? '❤'.repeat(data.lives) : '💔';
++    const total = state.session.score + data.score;
++    $('game-score').textContent = `${total} 分`;
++
++    const card = document.createElement('div');
++    card.className = 'feedback';
++    const cls = data.score >= 10 ? 's10' : data.score >= 7 ? 's7' : data.score >= 3 ? 's3' : 's0';
++    let html = `<div class="score-line"><span class="score ${cls}">+${data.score} 分</span>${data.combo > 1 ? `<span class="tip">连击 ×${data.combo}</span>` : ''}</div><div>${data.comment}</div>`;
++    if (data.best) html += `<div class="best">参考说法：<b>${data.best}</b></div>`;
++    if (data.issues && data.issues.length) {
++      html += '<ul>' + data.issues.map((issue) => `<li>${issue.wrong} → ${issue.right}（${issue.explain}）</li>`).join('') + '</ul>';
++    }
++    card.innerHTML = html;
++    $('chat').appendChild(card);
++    scrollToBottom();
++
++    state.session.score = total;
++    if (data.result) {
++      state.session.lives = data.lives;
++      setTimeout(() => showResult(data.result), 900);
++    } else if (data.next) {
++      state.session = data.next;
++      state.session.score = total;
++      setTimeout(() => {
++        $('answer-area').innerHTML = '';
++        renderTurn(data.next.turn, false);
++      }, 850);
++    }
++  } catch (error) {
++    toast(error.message);
++    const area = $('answer-area');
++    area.querySelectorAll('button, textarea').forEach((node) => (node.disabled = false));
++  } finally {
++    state.busy = false;
++  }
++}
++
++/* ---------------- 结算 ---------------- */
++
++function showResult(result) {
++  state.lastResult = result;
++  $('result-ai').classList.add('hidden');
++  $('result-ai').innerHTML = '';
++  $('result-stars').textContent = '★'.repeat(result.stars) + '☆'.repeat(5 - result.stars);
++  $('result-score').textContent = result.score;
++  $('result-full').textContent = ` / ${result.max_score}`;
++  $('result-rate').textContent = `得分率 ${Math.round(result.rate * 100)}%　${result.passed ? '已通关' : '未达 60%'}`;
++  $('result-rows').innerHTML = [
++    `<div class="result-row"><span>最高连击</span><b>×${result.best_combo}</b></div>`,
++    `<div class="result-row"><span>本场景最好成绩</span><b>${result.best} 分</b></div>`,
++    result.unlocked
++      ? `<div class="result-row"><span>新解锁</span><b>${result.unlocked.icon} ${result.unlocked.name}</b></div>`
++      : '',
++  ].join('');
++
++  const review = $('result-review');
++  review.innerHTML = '<div class="section-title"><span>逐轮回看</span></div>';
++  result.records.forEach((record) => {
++    const item = document.createElement('div');
++    item.className = 'review-item';
++    item.innerHTML = `<div class="rv-npc">${record.turn}. ${record.npc}</div><div>你：${record.answer}</div><div class="rv-best">参考：${record.best}</div>`;
++    review.appendChild(item);
++  });
++
++  $('progress-bar').style.width = '100%';
++  setView('result');
++  refreshSideViews();
++}
++
++/* ---------------- 排行榜 / 我的 ---------------- */
++
++async function loadRank() {
++  const data = await api('/api/leaderboard');
++  const list = $('rank-list');
++  if (!data.entries.length) {
++    list.innerHTML = '<div class="about">还没有记录，去练一局吧。</div>';
++    return;
++  }
++  list.innerHTML = data.entries.map((entry, index) => `
++    <div class="rank-row">
++      <div class="rank-no">${index + 1}</div>
++      <div class="rank-main">${entry.scene}<br><small>${entry.difficulty} · ${entry.mode} · ${entry.time}</small></div>
++      <div class="rank-score">${entry.score}/${entry.max_score}</div>
++    </div>`).join('');
++}
++
++async function loadMe() {
++  const data = await api('/api/progress');
++  const unlocked = data.unlocked.length;
++  $('me-stats').innerHTML = `
++    <div class="stat"><b>${data.total_rounds}</b><span>练习局数</span></div>
++    <div class="stat"><b>${unlocked}</b><span>已解锁场景</span></div>
++    <div class="stat"><b>${data.total_best}</b><span>累计最好分</span></div>`;
++}
++
++function refreshSideViews() {
++  loadScenes().catch(() => {});
++  loadMe().catch(() => {});
++}
++
++/* ---------------- AI 增强 ---------------- */
++
++function aiOffHint() {
++  return '服务端没配大模型密钥，AI 功能自动关闭；离线练习和判分完全不受影响';
++}
++
++async function aiReview() {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  const records = (state.lastResult && state.lastResult.records) || [];
++  if (!records.length) return;
++  const weakest = records.reduce((sum, item) => (item.score < sum.score ? item : sum), records[0]);
++  const box = $('result-ai');
++  box.classList.remove('hidden');
++  box.innerHTML = '<div class="ai-label">AI 助教 · 正在看你的回答</div>稍等，正在生成点评……';
++
++  try {
++    const data = await api('/api/ai/review', {
++      method: 'POST',
++      body: JSON.stringify({
++        scene_id: state.sessionSceneId,
++        npc_line: weakest.npc,
++        answer: weakest.answer,
++        reference: weakest.best,
++      }),
++    });
++    box.innerHTML = `<div class="ai-label">AI 助教 · 第 ${weakest.turn} 轮点评（这局最低分的一句）</div>${data.review}`;
++  } catch (error) {
++    box.innerHTML = `<div class="ai-label">AI 助教</div>${error.message}`;
++  }
++}
++
++function addAiBubble(kind, text, who) {
++  const node = document.createElement('div');
++  node.className = 'bubble ' + kind;
++  if (who) {
++    const label = document.createElement('div');
++    label.className = 'who';
++    label.textContent = who;
++    node.appendChild(label);
++  }
++  node.appendChild(document.createTextNode(text));
++  $('ai-chat').appendChild(node);
++  scrollToBottom();
++  return node;
++}
++
++function openRoleplay(scene) {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  state.roleplay = { scene, messages: [] };
++  closeSheet();
++  $('ai-scene-name').textContent = scene.name;
++  $('ai-scene-npc').textContent = `AI 扮演 ${scene.npc} · 开放式对话，不计分`;
++  $('ai-chat').innerHTML = '';
++  $('ai-input').value = '';
++  setView('ai');
++  sendRoleplay('');
++}
++
++async function sendRoleplay(text) {
++  const roleplay = state.roleplay;
++  if (!roleplay.scene) return;
++  text = (text || '').trim();
++  if (text) {
++    addAiBubble('me', text);
++    roleplay.messages.push({ role: 'user', content: text });
++  }
++  const thinking = addAiBubble('sys', '对方正在打字…');
++
++  try {
++    const data = await api('/api/ai/roleplay', {
++      method: 'POST',
++      body: JSON.stringify({
++        scene_id: roleplay.scene.id,
++        messages: roleplay.messages.length ? roleplay.messages : [{ role: 'user', content: 'Please start the conversation in character.' }],
++      }),
++    });
++    thinking.remove();
++    roleplay.messages.push({ role: 'assistant', content: data.reply });
++    addAiBubble('npc', data.reply, roleplay.scene.npc);
++  } catch (error) {
++    thinking.remove();
++    addAiBubble('sys', error.message);
++  }
++}
++
++async function generateScene() {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  const input = $('ai-theme');
++  const theme = input.value.trim();
++  if (!theme) {
++    toast('先写一个想练的主题');
++    return;
++  }
++  const button = $('btn-ai-scene');
++  button.disabled = true;
++  button.textContent = '生成中…';
++
++  try {
++    const data = await api('/api/ai/scene', {
++      method: 'POST',
++      body: JSON.stringify({ theme, level: 2 }),
++    });
++    input.value = '';
++    toast(`已生成「${data.scene.name}」，${data.scene.turns} 轮，可以直接开练`);
++    await loadScenes();
++  } catch (error) {
++    toast(error.message);
++  } finally {
++    button.disabled = false;
++    button.textContent = '生成';
++  }
++}
++
++/* ---------------- 事件绑定 ---------------- */
++
++function bindEvents() {
++  document.querySelectorAll('.tab').forEach((tab) => {
++    tab.onclick = () => {
++      const view = tab.dataset.view;
++      setView(view);
++      if (view === 'rank') loadRank().catch((error) => toast(error.message));
++      if (view === 'me') loadMe().catch((error) => toast(error.message));
++      if (view === 'home') refreshSideViews();
++    };
++  });
++
++  $('sheet-close').onclick = closeSheet;
++  $('sheet').querySelector('.sheet-mask').onclick = closeSheet;
++  $('btn-start').onclick = startSession;
++
++  document.querySelectorAll('#chips-mode .chip').forEach((chip) => {
++    chip.onclick = () => {
++      state.mode = chip.dataset.mode;
++      document.querySelectorAll('#chips-mode .chip').forEach((item) => item.classList.toggle('active', item === chip));
++    };
++  });
++
++  $('btn-quit').onclick = () => {
++    if (confirm('退出本局？当前进度不会保存。')) {
++      state.session = null;
++      setView('home');
++      refreshSideViews();
++    }
++  };
++
++  $('btn-again').onclick = () => {
++    setView('home');
++    if (state.scene) startSession();
++  };
++
++  $('btn-back').onclick = () => {
++    setView('home');
++    refreshSideViews();
++  };
++
++  $('btn-help').onclick = () => {
++    toast('选一个场景 → 选难度 → 每轮挑一句最合适的回应，60% 通关并解锁下一关');
++  };
++
++  // AI 增强入口
++  $('btn-ai-review').onclick = aiReview;
++  $('btn-ai-chat').onclick = () => {
++    if (state.scene) openRoleplay(state.scene);
++  };
++  $('btn-ai-scene').onclick = generateScene;
++  $('ai-theme').addEventListener('keydown', (event) => {
++    if (event.key === 'Enter') {
++      event.preventDefault();
++      generateScene();
++    }
++  });
++  $('btn-ai-back').onclick = () => {
++    state.roleplay = { scene: null, messages: [] };
++    setView('home');
++    refreshSideViews();
++  };
++  const sendAi = () => {
++    const input = $('ai-input');
++    const text = input.value.trim();
++    if (!text) return;
++    input.value = '';
++    sendRoleplay(text);
++  };
++  $('btn-ai-send').onclick = sendAi;
++  $('ai-input').addEventListener('keydown', (event) => {
++    if (event.key === 'Enter' && !event.shiftKey) {
++      event.preventDefault();
++      sendAi();
++    }
++  });
++}
++
++/* ---------------- 启动 ---------------- */
++
++(async function init() {
++  bindEvents();
++  try {
++    await loadMeta();
++    await loadScenes();
++  } catch (error) {
++    $('scene-list').innerHTML = `<div class="about">加载失败：${error.message}</div>`;
++  }
++})();
+diff --git a/web/static/index.html b/web/static/index.html
+new file mode 100644
+index 0000000..ba9878f
+--- /dev/null
++++ b/web/static/index.html
+@@ -0,0 +1,150 @@
++<!DOCTYPE html>
++<html lang="zh-CN">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
++<meta name="theme-color" content="#0b1020">
++<title>英语对话练习 · English Talk Quest</title>
++<link rel="stylesheet" href="/static/style.css">
++</head>
++<body>
++
++<header class="topbar">
++  <div class="brand">
++    <span class="logo">ETQ</span>
++    <div class="brand-text">
++      <h1>英语对话练习</h1>
++      <p id="subtitle">English Talk Quest</p>
++    </div>
++  </div>
++  <button id="btn-help" class="icon-btn" aria-label="玩法说明">?</button>
++</header>
++
++<main id="app">
++
++  <!-- 首页：场景列表 -->
++  <section id="view-home" class="view">
++    <div class="hero">
++      <h2>在真实场景里练一句能说出口的话</h2>
++      <p>点单、值机、面试、看病…… 选一句回应，立刻知道好在哪、差在哪。</p>
++      <div class="hero-stats" id="hero-stats"></div>
++    </div>
++    <div class="section-title"><span>选择场景</span><span class="tip">通关线 60%</span></div>
++    <div id="scene-list" class="scene-list"><div class="skeleton"></div></div>
++
++    <div class="ai-gen">
++      <div class="ai-gen-title">🤖 AI 生成新场景</div>
++      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库，随时能玩。</p>
++      <div class="typing-box">
++        <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
++        <button id="btn-ai-scene" class="btn ai">生成</button>
++      </div>
++    </div>
++  </section>
++
++  <!-- 游戏页 -->
++  <section id="view-game" class="view hidden">
++    <div class="game-head">
++      <button id="btn-quit" class="icon-btn" aria-label="退出本局">←</button>
++      <div class="progress"><div id="progress-bar"></div></div>
++      <div class="game-meta">
++        <span id="game-score">0 分</span>
++        <span id="game-lives">❤❤❤</span>
++      </div>
++    </div>
++    <div id="chat" class="chat"></div>
++    <div id="answer-area" class="answer"></div>
++  </section>
++
++  <!-- 结算页 -->
++  <section id="view-result" class="view hidden">
++    <div class="result-card">
++      <div class="result-stars" id="result-stars">★★★★★</div>
++      <div class="result-score"><span id="result-score">0</span><small id="result-full">/ 40</small></div>
++      <div class="result-rate" id="result-rate">得分率 0%</div>
++      <div class="result-rows" id="result-rows"></div>
++      <div class="result-actions">
++        <button id="btn-again" class="btn primary">再来一局</button>
++        <button id="btn-back" class="btn">换个场景</button>
++      </div>
++      <button id="btn-ai-review" class="btn ai block">🤖 让 AI 点评这一局</button>
++      <div id="result-ai" class="ai-box hidden"></div>
++    </div>
++    <div class="result-review" id="result-review"></div>
++  </section>
++
++  <!-- AI 自由对话 -->
++  <section id="view-ai" class="view hidden">
++    <div class="game-head">
++      <button id="btn-ai-back" class="icon-btn" aria-label="返回">←</button>
++      <div class="ai-head-text">
++        <b id="ai-scene-name">自由对话</b>
++        <small id="ai-scene-npc"></small>
++      </div>
++    </div>
++    <div id="ai-chat" class="chat"></div>
++    <div class="typing-box">
++      <textarea id="ai-input" rows="2" placeholder="用英文说一句，AI 会以角色身份接话"></textarea>
++      <button id="btn-ai-send" class="btn primary">发送</button>
++    </div>
++  </section>
++
++  <!-- 排行榜 -->
++  <section id="view-rank" class="view hidden">
++    <div class="section-title"><span>本机排行榜</span><span class="tip">按得分率取前 20</span></div>
++    <div id="rank-list" class="rank-list"></div>
++  </section>
++
++  <!-- 我的 -->
++  <section id="view-me" class="view hidden">
++    <div class="section-title"><span>我的进度</span></div>
++    <div id="me-stats" class="me-stats"></div>
++    <div class="section-title"><span>关于</span></div>
++    <div class="about">
++      <p>Web 版 v2.0 · 后端 FastAPI，前端原生 JS，离线题库来自 scenes.json。</p>
++      <p>数据保存在服务器端 <code>web/data</code> 目录，换设备用同一个浏览器 ID 即可继续。</p>
++      <p><a href="/docs" target="_blank" rel="noopener">查看 API 文档（Swagger）</a></p>
++    </div>
++  </section>
++
++</main>
++
++<nav class="tabbar">
++  <button class="tab active" data-view="home"><span>🎯</span>练习</button>
++  <button class="tab" data-view="rank"><span>🏆</span>排行</button>
++  <button class="tab" data-view="me"><span>👤</span>我的</button>
++</nav>
++
++<!-- 开始前的设置面板 -->
++<div id="sheet" class="sheet hidden">
++  <div class="sheet-mask"></div>
++  <div class="sheet-body">
++    <div class="sheet-head">
++      <div>
++        <h3 id="sheet-title">咖啡馆点单</h3>
++        <p id="sheet-sub">At the Coffee Shop</p>
++      </div>
++      <button id="sheet-close" class="icon-btn">✕</button>
++    </div>
++    <p class="sheet-goal" id="sheet-goal"></p>
++    <button id="btn-ai-chat" class="btn ai block">🤖 和 NPC 自由聊（AI 扮演）</button>
++    <div class="sheet-group">
++      <label>难度</label>
++      <div class="chips" id="chips-difficulty"></div>
++    </div>
++    <div class="sheet-group">
++      <label>模式</label>
++      <div class="chips" id="chips-mode">
++        <button class="chip active" data-mode="choice">选项模式</button>
++        <button class="chip" data-mode="typing">自由输入</button>
++      </div>
++    </div>
++    <button id="btn-start" class="btn primary block">开始练习</button>
++  </div>
++</div>
++
++<div id="toast" class="toast hidden"></div>
++
++<script src="/static/app.js"></script>
++</body>
++</html>
+\ No newline at end of file
+diff --git a/web/static/style.css b/web/static/style.css
+new file mode 100644
+index 0000000..723be9c
+--- /dev/null
++++ b/web/static/style.css
+@@ -0,0 +1,437 @@
++:root {
++  --bg: #0b1020;
++  --bg-soft: #121a30;
++  --card: #151d34;
++  --card-2: #1b2542;
++  --line: #253054;
++  --text: #e8edff;
++  --muted: #8f9ac0;
++  --accent: #5b8cff;
++  --accent-2: #35d0a5;
++  --warn: #ffb454;
++  --bad: #ff6b6b;
++  --radius: 16px;
++}
++
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++
++html, body {
++  margin: 0;
++  padding: 0;
++  background: radial-gradient(1200px 600px at 50% -10%, #1a2547 0%, var(--bg) 55%);
++  color: var(--text);
++  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
++  min-height: 100%;
++}
++
++body {
++  padding-bottom: calc(72px + env(safe-area-inset-bottom));
++  max-width: 760px;
++  margin: 0 auto;
++}
++
++.topbar {
++  position: sticky;
++  top: 0;
++  z-index: 20;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 14px 18px 10px;
++  background: rgba(11, 16, 32, 0.82);
++  backdrop-filter: blur(12px);
++  border-bottom: 1px solid rgba(37, 48, 84, 0.6);
++}
++
++.brand { display: flex; align-items: center; gap: 12px; }
++
++.logo {
++  width: 38px; height: 38px;
++  display: grid; place-items: center;
++  border-radius: 12px;
++  background: linear-gradient(135deg, var(--accent), #8f6bff);
++  font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
++}
++
++.brand-text h1 { margin: 0; font-size: 17px; font-weight: 700; }
++.brand-text p { margin: 2px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.4px; }
++
++.icon-btn {
++  width: 36px; height: 36px;
++  border-radius: 12px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 15px;
++  cursor: pointer;
++}
++.icon-btn:active { transform: scale(0.94); }
++
++main { padding: 16px 16px 8px; }
++.view.hidden { display: none; }
++
++/* ---------------- 首页 ---------------- */
++.hero {
++  padding: 20px;
++  border-radius: 20px;
++  background: linear-gradient(150deg, #1c2a52 0%, #151d34 60%);
++  border: 1px solid var(--line);
++}
++.hero h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.4; }
++.hero p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
++.hero-stats { display: flex; gap: 18px; margin-top: 14px; font-size: 12px; color: var(--muted); }
++.hero-stats b { color: var(--text); font-size: 16px; display: block; margin-bottom: 2px; }
++
++.section-title {
++  display: flex; align-items: baseline; justify-content: space-between;
++  margin: 22px 4px 12px;
++  font-size: 14px; font-weight: 600;
++}
++.section-title .tip { font-size: 12px; color: var(--muted); font-weight: 400; }
++
++.scene-list { display: grid; gap: 10px; }
++.scene {
++  display: flex; align-items: center; gap: 14px;
++  padding: 14px 16px;
++  border-radius: var(--radius);
++  background: var(--card);
++  border: 1px solid var(--line);
++  cursor: pointer;
++  transition: transform 0.12s ease, border-color 0.12s ease;
++}
++.scene:active { transform: scale(0.985); }
++.scene.locked { opacity: 0.45; cursor: not-allowed; }
++.scene-icon {
++  width: 44px; height: 44px; flex: none;
++  display: grid; place-items: center;
++  font-size: 22px;
++  border-radius: 13px;
++  background: var(--card-2);
++}
++.scene-main { flex: 1; min-width: 0; }
++.scene-name { font-size: 15px; font-weight: 600; }
++.scene-name small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 12px; }
++.tag-ai {
++  display: inline-block;
++  margin-left: 6px;
++  padding: 1px 6px;
++  border-radius: 6px;
++  font-size: 10px;
++  font-weight: 600;
++  vertical-align: middle;
++  background: rgba(111, 91, 255, 0.25);
++  color: #b9adff;
++}
++.scene-meta { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
++.scene-best { font-size: 12px; color: var(--accent-2); white-space: nowrap; }
++.scene-best.dim { color: var(--muted); }
++
++.skeleton {
++  height: 72px; border-radius: var(--radius);
++  background: linear-gradient(90deg, #141c33 25%, #1a2440 50%, #141c33 75%);
++  background-size: 400% 100%;
++  animation: shimmer 1.4s infinite;
++}
++@keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
++
++/* ---------------- 游戏页 ---------------- */
++.game-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
++.progress { flex: 1; height: 6px; border-radius: 999px; background: var(--card-2); overflow: hidden; }
++#progress-bar { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.3s ease; }
++.game-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; color: var(--muted); }
++#game-lives { color: var(--bad); letter-spacing: 2px; }
++
++.chat { display: flex; flex-direction: column; gap: 12px; min-height: 40vh; padding-bottom: 8px; }
++
++.bubble {
++  max-width: 86%;
++  padding: 12px 14px;
++  border-radius: 16px;
++  font-size: 14px;
++  line-height: 1.55;
++  animation: pop 0.22s ease;
++}
++@keyframes pop { from { transform: translateY(6px); } to { transform: none; } }
++
++.bubble.npc {
++  align-self: flex-start;
++  background: var(--card);
++  border: 1px solid var(--line);
++  border-bottom-left-radius: 6px;
++}
++.bubble.npc .who { font-size: 11px; color: var(--accent); margin-bottom: 4px; letter-spacing: 0.3px; }
++.bubble.me {
++  align-self: flex-end;
++  background: linear-gradient(135deg, #2b58c9, #3f6fe8);
++  border-bottom-right-radius: 6px;
++}
++.bubble.sys {
++  align-self: center;
++  max-width: 92%;
++  background: transparent;
++  border: 1px dashed var(--line);
++  color: var(--muted);
++  font-size: 12.5px;
++}
++
++.feedback {
++  align-self: stretch;
++  padding: 13px 15px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.6;
++  animation: pop 0.22s ease;
++}
++.feedback .score-line { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
++.feedback .score { font-weight: 700; font-size: 15px; }
++.feedback .score.s10 { color: var(--accent-2); }
++.feedback .score.s7 { color: var(--warn); }
++.feedback .score.s3 { color: var(--warn); }
++.feedback .score.s0 { color: var(--bad); }
++.feedback .best { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--muted); }
++.feedback .best b { color: var(--text); font-weight: 600; }
++.feedback ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
++.feedback li { margin: 3px 0; }
++
++.answer { display: grid; gap: 9px; padding: 10px 0 4px; }
++.opt {
++  text-align: left;
++  padding: 14px 15px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 14px;
++  line-height: 1.45;
++  cursor: pointer;
++  transition: border-color 0.15s ease, background 0.15s ease;
++}
++.opt:hover { border-color: var(--accent); }
++.opt:active { transform: scale(0.99); }
++.opt .tag { display: inline-block; width: 22px; color: var(--accent); font-weight: 700; }
++.opt:disabled { opacity: 0.55; cursor: default; }
++
++.typing-box { display: flex; gap: 8px; }
++.typing-box textarea {
++  flex: 1;
++  min-height: 52px;
++  max-height: 140px;
++  padding: 12px 14px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 15px;
++  font-family: inherit;
++  resize: none;
++}
++.typing-box textarea:focus { outline: none; border-color: var(--accent); }
++
++.btn {
++  padding: 12px 18px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card-2);
++  color: var(--text);
++  font-size: 14px;
++  cursor: pointer;
++}
++.btn.primary { background: linear-gradient(135deg, #4a7cff, #6f5bff); border: none; font-weight: 600; }
++.btn.block { width: 100%; }
++.btn:active { transform: scale(0.98); }
++
++/* ---------------- 结算 ---------------- */
++.result-card {
++  margin-top: 8px;
++  padding: 26px 20px 20px;
++  border-radius: 22px;
++  background: linear-gradient(160deg, #1c2a52, #141c33);
++  border: 1px solid var(--line);
++  text-align: center;
++}
++.result-stars { font-size: 24px; letter-spacing: 4px; color: var(--warn); }
++.result-score { margin-top: 10px; font-size: 44px; font-weight: 800; line-height: 1; }
++.result-score small { font-size: 16px; color: var(--muted); font-weight: 500; }
++.result-rate { margin-top: 6px; color: var(--muted); font-size: 13px; }
++.result-rows { margin: 18px 0 6px; display: grid; gap: 8px; text-align: left; }
++.result-row { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
++.result-row b { color: var(--text); font-weight: 600; }
++.result-actions { display: flex; gap: 10px; margin-top: 18px; }
++.result-actions .btn { flex: 1; }
++
++.result-review { margin-top: 14px; display: grid; gap: 8px; }
++.review-item {
++  padding: 12px 14px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.55;
++}
++.review-item .rv-npc { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
++.review-item .rv-best { color: var(--accent-2); margin-top: 4px; font-size: 12.5px; }
++
++/* ---------------- 排行 / 我的 ---------------- */
++.rank-list { display: grid; gap: 8px; }
++.rank-row {
++  display: flex; align-items: center; gap: 12px;
++  padding: 12px 14px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++}
++.rank-no { width: 24px; color: var(--muted); font-weight: 700; }
++.rank-main { flex: 1; }
++.rank-main small { color: var(--muted); }
++.rank-score { color: var(--accent-2); font-weight: 600; }
++
++.me-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
++.stat {
++  padding: 16px 12px;
++  border-radius: 16px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  text-align: center;
++}
++.stat b { display: block; font-size: 22px; }
++.stat span { font-size: 12px; color: var(--muted); }
++
++.about { font-size: 13px; color: var(--muted); line-height: 1.7; padding: 0 4px; }
++.about a { color: var(--accent); text-decoration: none; }
++.about code { background: var(--card); padding: 1px 6px; border-radius: 6px; font-size: 12px; }
++
++/* ---------------- 底部导航 ---------------- */
++.tabbar {
++  position: fixed;
++  left: 0; right: 0; bottom: 0;
++  z-index: 30;
++  display: flex;
++  max-width: 760px;
++  margin: 0 auto;
++  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
++  background: rgba(11, 16, 32, 0.92);
++  backdrop-filter: blur(14px);
++  border-top: 1px solid var(--line);
++}
++.tab {
++  flex: 1;
++  border: none;
++  background: none;
++  color: var(--muted);
++  font-size: 11px;
++  display: grid;
++  gap: 3px;
++  justify-items: center;
++  padding: 6px 0;
++  cursor: pointer;
++}
++.tab span { font-size: 18px; }
++.tab.active { color: var(--text); }
++
++/* ---------------- 设置面板 ---------------- */
++.sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; }
++.sheet.hidden { display: none; }
++.sheet-mask { position: absolute; inset: 0; background: rgba(4, 8, 20, 0.66); backdrop-filter: blur(2px); }
++.sheet-body {
++  position: relative;
++  width: 100%;
++  max-width: 760px;
++  margin: 0 auto;
++  padding: 20px 18px calc(22px + env(safe-area-inset-bottom));
++  background: var(--bg-soft);
++  border-radius: 22px 22px 0 0;
++  border-top: 1px solid var(--line);
++  animation: slideUp 0.24s ease;
++}
++@keyframes slideUp { from { transform: translateY(30px); opacity: 0.6; } to { transform: none; opacity: 1; } }
++.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; }
++.sheet-head h3 { margin: 0; font-size: 18px; }
++.sheet-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
++.sheet-goal { margin: 12px 0 18px; font-size: 13px; color: var(--muted); line-height: 1.6; }
++.sheet-group { margin-bottom: 16px; }
++.sheet-group label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
++.chips { display: flex; gap: 8px; flex-wrap: wrap; }
++.chip {
++  padding: 9px 14px;
++  border-radius: 12px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--muted);
++  font-size: 13px;
++  cursor: pointer;
++}
++.chip.active { border-color: var(--accent); color: var(--text); background: rgba(91, 140, 255, 0.14); }
++
++/* ---------------- 提示条 ---------------- */
++.toast {
++  position: fixed;
++  left: 50%;
++  bottom: calc(90px + env(safe-area-inset-bottom));
++  transform: translateX(-50%);
++  z-index: 50;
++  max-width: 88vw;
++  padding: 10px 16px;
++  border-radius: 12px;
++  background: rgba(30, 40, 70, 0.96);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.5;
++}
++.toast.hidden { display: none; }
++
++.hidden { display: none !important; }
++
++/* ---------------- AI 增强 ---------------- */
++.btn.ai {
++  margin-top: 10px;
++  background: linear-gradient(135deg, rgba(111, 91, 255, 0.22), rgba(53, 208, 165, 0.18));
++  border: 1px solid rgba(111, 91, 255, 0.55);
++}
++
++.ai-box {
++  margin-top: 12px;
++  padding: 13px 15px;
++  border-radius: 14px;
++  background: rgba(111, 91, 255, 0.12);
++  border: 1px solid rgba(111, 91, 255, 0.4);
++  font-size: 13px;
++  line-height: 1.65;
++  text-align: left;
++}
++.ai-box .ai-label { font-size: 11px; color: #a99bff; margin-bottom: 4px; }
++
++.ai-gen {
++  margin-top: 22px;
++  padding: 16px;
++  border-radius: 18px;
++  background: var(--card);
++  border: 1px dashed rgba(111, 91, 255, 0.45);
++}
++.ai-gen-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
++.ai-gen p { margin: 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
++
++.text-input {
++  flex: 1;
++  padding: 12px 14px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--bg-soft);
++  color: var(--text);
++  font-size: 14px;
++  font-family: inherit;
++}
++.text-input:focus { outline: none; border-color: var(--accent); }
++
++.ai-head-text { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
++.ai-head-text small { color: var(--muted); font-size: 12px; }
++
++#view-ai .typing-box { position: sticky; bottom: 10px; background: var(--bg); padding-top: 8px; }
++
++@media (min-width: 620px) {
++  .scene-list { grid-template-columns: 1fr 1fr; }
++  .hero h2 { font-size: 22px; }
++}
+\ No newline at end of file
+diff --git "a/\351\203\250\347\275\262\350\257\264\346\230\216.md" "b/\351\203\250\347\275\262\350\257\264\346\230\216.md"
+new file mode 100644
+index 0000000..09366ec
+--- /dev/null
++++ "b/\351\203\250\347\275\262\350\257\264\346\230\216.md"
+@@ -0,0 +1,127 @@
++# Web 版部署说明
++
++网站版把原来的命令行程序包成了两件事：一套 FastAPI 接口 + 一个手机优先的网页。题库、语法规则、评分常量跟 CLI 版是同一份文件，改一处两边都生效。
++
++## 一、先在本机看效果
++
++```powershell
++cd 英语对话练习游戏
++pip install -r web/requirements.txt
++python -m uvicorn web.app:app --reload --port 8000
++```
++
++浏览器打开 <http://127.0.0.1:8000>，接口文档在 <http://127.0.0.1:8000/docs>。
++
++## 二、云服务器部署（推荐 Docker）
++
++### 1. 准备
++
++- 一台能公网访问的 Linux 服务器（阿里云 ECS、腾讯云 CVM 都行），1 核 2G 足够；
++- **在云控制台的安全组里放行 TCP 8000**（想用 80 端口走 Nginx 就放行 80 和 443）；
++- 服务器上装好 Git。
++
++### 2. 拉代码并启动
++
++```bash
++git clone https://github.com/Jkkkk0313/english-talk-quest.git
++cd english-talk-quest
++bash deploy/deploy.sh
++```
++
++脚本会检查 Docker（没有会问你要不要装）、生成 `deploy/.env`、构建镜像、启动容器，最后打印访问地址。
++
++### 3. 访问
++
++- 电脑：`http://服务器公网IP:8000`
++- 手机：同一个地址，用浏览器打开即可；iOS Safari 可以「添加到主屏幕」，安卓 Chrome 可以「添加到主屏幕」，用起来跟 App 差不多。
++
++> 打不开的九成原因是安全组没放行端口，其次是服务器自带防火墙（`firewall-cmd --add-port=8000/tcp --permanent && firewall-cmd --reload`）。
++
++### 4. 加域名和 HTTPS（可选，答辩演示更好看）
++
++域名解析到服务器 IP 后：
++
++```bash
++# 宿主机装 nginx
++sudo apt install -y nginx certbot python3-certbot-nginx    # CentOS 用 yum
++sudo cp deploy/nginx.conf /etc/nginx/conf.d/etq.conf
++sudo nginx -t && sudo systemctl reload nginx
++
++# 申请证书，自动改成 443
++sudo certbot --nginx -d 你的域名
++```
++
++之后手机访问 `https://你的域名` 即可，不会再被浏览器提示"不安全"。
++
++### 5. 不想用 Docker 的跑法
++
++```bash
++python3 -m venv .venv && source .venv/bin/activate
++pip install -r web/requirements.txt
++DATA_DIR=$PWD/web/data nohup python -m uvicorn web.app:app --host 0.0.0.0 --port 8000 > app.out 2>&1 &
++```
++
++或写成 systemd 服务，开机自启：
++
++```ini
++# /etc/systemd/system/etq.service
++[Unit]
++Description=English Talk Quest
++After=network.target
++
++[Service]
++WorkingDirectory=/opt/english-talk-quest
++Environment=DATA_DIR=/opt/english-talk-quest/web/data
++ExecStart=/opt/english-talk-quest/.venv/bin/python -m uvicorn web.app:app --host 0.0.0.0 --port 8000
++Restart=always
++
++[Install]
++WantedBy=multi-user.target
++```
++
++`systemctl enable --now etq` 启动。
++
++## 三、接口清单
++
++除 `/api/meta`、`/api/leaderboard` 外，业务接口都要带请求头 `X-Player-Id`（前端会自动生成并存在 localStorage，换设备换个 ID 就是新玩家）。
++
++| 方法 | 路径 | 说明 |
++| --- | --- | --- |
++| GET | `/api/meta` | 版本、场景数、轮数、难度档位、AI 是否可用 |
++| GET | `/api/scenes` | 场景列表，含解锁状态与最高分 |
++| POST | `/api/session` | 开局：`{scene_id, difficulty, mode}` |
++| POST | `/api/answer` | 答题：`{session_id, choice_index}` 或 `{session_id, text}` |
++| GET | `/api/progress` | 我的解锁进度与最好成绩 |
++| GET | `/api/leaderboard` | 排行榜前 20 |
++| POST | `/api/ai/review` | 大模型点评一句回答 |
++| POST | `/api/ai/roleplay` | 大模型扮演 NPC 自由对话 |
++| POST | `/api/ai/scene` | 按主题生成新场景，生成后直接进题库 |
++
++AI 三个接口是「配了才开」：`deploy/.env` 里填了 `ARK_API_KEY` 才能用，没填就返回 503，主流程完全不受影响。填了 key 之后每个玩家每小时默认最多调 40 次（`AI_LIMIT_PER_HOUR` 可调），超了返回 429，避免接口被刷额度。
++
++改 `.env` 里的 `AI_BASE_URL` 就能换服务商，方舟、DeepSeek、通义、OpenAI 都是同一套协议：
++
++```bash
++curl -X POST http://127.0.0.1:8000/api/ai/review \
++  -H "Content-Type: application/json" \
++  -H "X-Player-Id: demo" \
++  -d '{"scene_id":"cafe","npc_line":"What can I get for you?","answer":"I want a coffee."}'
++```
++
++## 四、数据与维护
++
++- 玩家进度：`deploy/data/progress.json`（Docker 部署时映射到宿主机）
++- 排行榜：`deploy/data/leaderboard.json`
++- 备份：`tar czf backup-$(date +%F).tar.gz deploy/data`
++- 更新代码：`git pull && bash deploy/deploy.sh`
++- 局中状态放内存里，2 小时过期；**重启服务会中断正在进行的对局**，但不影响已保存的进度和排行榜。
++
++## 五、常见问题
++
++**手机打不开，电脑能打开**：先关掉手机 WiFi 用流量试，能开说明是局域网限制；都打不开就是安全组。
++
++**页面白屏**：F12 看 Console。多半是 `/static/*` 404，确认容器里 `web/static` 有文件。
++
++**答题报"会话已过期"**：服务重启过，或者间隔超过 2 小时，重新开一局即可。
++
++**AI 接口 503**：`.env` 里没配 `ARK_API_KEY`，改完 `docker compose up -d` 重启生效。
+\ No newline at end of file

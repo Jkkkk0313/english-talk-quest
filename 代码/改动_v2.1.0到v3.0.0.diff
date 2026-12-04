@@ -1,0 +1,2892 @@
+diff --git a/README.md b/README.md
+index ab86941..f847603 100644
+--- a/README.md
++++ b/README.md
+@@ -5,12 +5,22 @@
+ 一个英语口语练习游戏：玩家在咖啡店、机场、酒店、面试等真实场景中与 NPC 对话，
+ 可以"挑一句"也可以"自己写一句"，程序即时打分、逐句纠错，成绩自动存档并计入排行榜。
+ 
+-项目有两套入口，共用同一份题库与规则：
++项目有三套入口，共用同一份题库与规则：
+ 
+-- **网站版（v2.0）**：FastAPI + 原生前端，手机电脑都能打开，带 REST 接口，可部署到云服务器。
++- **在线版（v3.0，推荐）**：纯前端静态站，托管在 GitHub Pages，**手机电脑打开链接就能玩，不需要任何服务器**。判分、解锁、排行榜全部在浏览器里完成，AI 功能按需接一个后端。
++- **网站版（v2.1）**：FastAPI + 原生前端，本地或服务器运行，带完整 REST 接口。
+ - **终端版（v1.1）**：纯标准库命令行程序，`python main.py` 直接跑，期末作业的原始交付形态。
+ 
+-## 网站版快速开始
++### 在线版
++
++**https://jkkkk0313.github.io/english-talk-quest/**
++
++手机上直接把上面这个地址加进浏览器书签或「添加到主屏幕」，就跟装了个 App 一样。
++进度、最高分、排行榜存在本机浏览器；换设备会是一份新进度（服务器版才是跨设备同步）。
++
++想用 AI 点评 / 和 NPC 自由聊 / 生成新场景，在页面「我的 → AI 增强」里填一个后端地址（自己跑 `web/app.py` 的地址即可），不填就一直纯离线。
++
++### 网站版（本地或服务器）
+ 
+ ```bash
+ pip install -r web/requirements.txt
+@@ -59,6 +69,8 @@ Windows 下如遇中文乱码，可先执行 `chcp 65001` 再运行。
+ │   ├── nginx.conf     域名 + 反代 + HTTPS
+ │   ├── deploy.sh      一键部署脚本
+ │   └── .env.example   密钥与口令模板
++├── docs/          GitHub Pages 静态版（index.html / app.js / style.css / scenes.json）
++├── tools/         维护脚本（sync_docs.py：同步题库与样式到 docs/）
+ ├── 部署说明.md
+ ├── 文档/          实现报告、玩家说明书、答辩准备手册、同伴试玩反馈表
+ ├── save.json      存档（首次运行自动生成）
+diff --git a/docs/app.js b/docs/app.js
+new file mode 100644
+index 0000000..cef08fa
+--- /dev/null
++++ b/docs/app.js
+@@ -0,0 +1,1117 @@
++/* 英语对话练习 · GitHub Pages 静态版
++ *
++ * 判分规则、计分档位、语法规则与 FastAPI 版完全一致，
++ * 区别只有一处：数据不再走后端，全部在本机浏览器完成。
++ * AI 三个能力仍然通过 HTTP 调用后端，地址在「我的」里配置，不配就一直纯离线。
++ */
++
++const SCORE_BEST = 10;
++const SCORE_GOOD = 7;
++const SCORE_WEAK = 3;
++const SCORE_BAD = 0;
++const PASS_RATE = 0.6;
++
++const DIFFICULTIES = {
++  '1': { name: '轻松', option_count: 4, lives: 4, show_hint: true },
++  '2': { name: '标准', option_count: 3, lives: 3, show_hint: true },
++  '3': { name: '挑战', option_count: 2, lives: 2, show_hint: false },
++};
++
++// 与 grammar.py 的 RULES 一一对应，替换串用 JS 的 $1 写法
++const RULES = [
++  [/\bi\b/g, 'I', '第一人称代词 I 在任何位置都要大写。'],
++  [/\bI want\b/g, "I'd like", "点单、请求场景用 I'd like 比 I want 更礼貌。"],
++  [/\bI am agree\b/g, 'I agree', 'agree 本身是动词，前面不加 am。'],
++  [/\bHow much it cost\b/g, 'How much does it cost', '特殊疑问句需要助动词 does。'],
++  [/\b(tell me|know)\s+where\s+(is|are)\s+the\b/g, '$1 where the', '间接疑问句要用陈述语序：where the museum is。'],
++  [/\bmore better\b/g, 'better', 'better 已经是比较级，不再加 more。'],
++  [/\bdiscuss about\b/g, 'discuss', 'discuss 是及物动词，后面不加 about。'],
++  [/\bI very like\b/g, 'I really like', 'very 不能直接修饰动词，程度副词用 really。'],
++  [/\bopen the light\b/g, 'turn on the light', '开灯是 turn on the light，不是 open。'],
++  [/\bI have (\d+) years? old\b/g, 'I am $1 years old', '年龄用 be 动词：I am 20 years old。'],
++  [/\baccording to my opinion\b/g, 'in my opinion', '固定说法是 in my opinion。'],
++  [/\blook forward to meet\b/g, 'look forward to meeting', 'look forward to 后面接动名词。'],
++  [/ {2,}/g, ' ', '句中保留一个空格即可。'],
++];
++
++const KEY_PLAYER = 'etq_player_id';
++const KEY_PROGRESS = 'etq_progress';
++const KEY_BOARD = 'etq_board';
++const KEY_AI_SCENES = 'etq_ai_scenes';
++const KEY_AI_BASE = 'etq_ai_base';
++
++const $ = (id) => document.getElementById(id);
++
++const state = {
++  meta: null,
++  scenes: [],
++  scene: null,
++  difficulty: '2',
++  mode: 'choice',
++  session: null,
++  sessionSceneId: '',
++  lastResult: null,
++  roleplay: { scene: null, messages: [] },
++  busy: false,
++};
++
++/* ---------------- 本地存储 ---------------- */
++
++function readStore(key, fallback) {
++  try {
++    const raw = localStorage.getItem(key);
++    return raw ? JSON.parse(raw) : fallback;
++  } catch (error) {
++    return fallback;
++  }
++}
++
++function writeStore(key, value) {
++  try {
++    localStorage.setItem(key, JSON.stringify(value));
++  } catch (error) {
++    /* 隐私模式下写入失败，本局照常能玩 */
++  }
++}
++
++function playerId() {
++  let id = localStorage.getItem(KEY_PLAYER);
++  if (!id) {
++    id = (crypto.randomUUID && crypto.randomUUID()) || 'p-' + Date.now() + '-' + Math.random().toString(16).slice(2);
++    localStorage.setItem(KEY_PLAYER, id);
++  }
++  return id;
++}
++
++function now(style) {
++  const d = new Date();
++  const pad = (n) => String(n).padStart(2, '0');
++  if (style === 'time') return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
++  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
++}
++
++/* ---------------- 场景与进度 ---------------- */
++
++let BASE_SCENES = [];
++let AI_SCENES = [];
++
++function allScenes() {
++  return BASE_SCENES.concat(AI_SCENES);
++}
++
++function sceneById(id) {
++  return allScenes().find((scene) => scene.id === id);
++}
++
++function defaultProgress() {
++  const scenes = allScenes();
++  return { unlocked: scenes.length ? [scenes[0].id] : [], best_scores: {}, total_rounds: 0, last_played: '' };
++}
++
++function getProgress() {
++  const progress = readStore(KEY_PROGRESS, null);
++  if (!progress || typeof progress !== 'object') return defaultProgress();
++  progress.unlocked = Array.isArray(progress.unlocked) && progress.unlocked.length ? progress.unlocked : defaultProgress().unlocked;
++  progress.best_scores = progress.best_scores || {};
++  progress.total_rounds = progress.total_rounds || 0;
++  progress.last_played = progress.last_played || '';
++  return progress;
++}
++
++function saveProgress(progress) {
++  writeStore(KEY_PROGRESS, progress);
++}
++
++function sceneFull(scene) {
++  return scene.turns.reduce((sum, turn) => sum + Math.max(...turn.options.map((option) => option.score)), 0);
++}
++
++function sceneBrief(scene, progress) {
++  return {
++    id: scene.id,
++    name: scene.name,
++    name_en: scene.name_en,
++    icon: scene.icon,
++    level: scene.level,
++    goal: scene.goal,
++    setting: scene.setting,
++    npc: scene.npc,
++    turns: scene.turns.length,
++    best: progress.best_scores[scene.id] || 0,
++    full: sceneFull(scene),
++    ai: !!scene.ai,
++    unlocked: progress.unlocked.includes(scene.id) || !!scene.ai,
++  };
++}
++
++/* ---------------- 文本相似度（对应 difflib.SequenceMatcher） ---------------- */
++
++function buildIndex(text) {
++  const map = new Map();
++  for (let i = 0; i < text.length; i += 1) {
++    const ch = text[i];
++    if (!map.has(ch)) map.set(ch, []);
++    map.get(ch).push(i);
++  }
++  return map;
++}
++
++function findLongestMatch(a, alo, ahi, bIndex, blo, bhi) {
++  let besti = alo;
++  let bestj = blo;
++  let bestsize = 0;
++  let j2len = new Map();
++
++  for (let i = alo; i < ahi; i += 1) {
++    const next = new Map();
++    const positions = bIndex.get(a[i]) || [];
++    for (const j of positions) {
++      if (j < blo) continue;
++      if (j >= bhi) break;
++      const size = (j2len.get(j - 1) || 0) + 1;
++      next.set(j, size);
++      if (size > bestsize) {
++        besti = i - size + 1;
++        bestj = j - size + 1;
++        bestsize = size;
++      }
++    }
++    j2len = next;
++  }
++  return [besti, bestj, bestsize];
++}
++
++function matchingBlocks(a, b) {
++  const bIndex = buildIndex(b);
++  const queue = [[0, a.length, 0, b.length]];
++  const blocks = [];
++  while (queue.length) {
++    const [alo, ahi, blo, bhi] = queue.pop();
++    const [i, j, size] = findLongestMatch(a, alo, ahi, bIndex, blo, bhi);
++    if (size > 0) {
++      blocks.push([i, j, size]);
++      if (alo < i && blo < j) queue.push([alo, i, blo, j]);
++      if (i + size < ahi && j + size < bhi) queue.push([i + size, ahi, j + size, bhi]);
++    }
++  }
++  blocks.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
++  const merged = [];
++  blocks.forEach((block) => {
++    const last = merged[merged.length - 1];
++    if (last && last[0] + last[2] === block[0] && last[1] + last[2] === block[1]) {
++      last[2] += block[2];
++    } else {
++      merged.push(block.slice());
++    }
++  });
++  return merged;
++}
++
++function similarity(a, b) {
++  const total = a.length + b.length;
++  if (!total) return 1;
++  const matched = matchingBlocks(a, b).reduce((sum, block) => sum + block[2], 0);
++  return (2 * matched) / total;
++}
++
++/* ---------------- 语法检查 ---------------- */
++
++function checkGrammar(text) {
++  const issues = [];
++  RULES.forEach(([pattern, replacement, explain], index) => {
++    if (index === RULES.length - 1) return; // 多余空格只自动清理，不算错
++    const scanner = new RegExp(pattern.source, 'g');
++    let match = scanner.exec(text);
++    while (match) {
++      const single = new RegExp(pattern.source);
++      issues.push({ wrong: match[0], right: match[0].replace(single, replacement), explain });
++      if (issues.length >= 3) return;
++      match = scanner.exec(text);
++    }
++  });
++  return issues.slice(0, 3);
++}
++
++function hasChinese(text) {
++  return /[\u4e00-\u9fff]/.test(text);
++}
++
++/* ---------------- 判分（对应 game_core.py） ---------------- */
++
++function shuffle(list) {
++  const copy = list.slice();
++  for (let i = copy.length - 1; i > 0; i -= 1) {
++    const j = Math.floor(Math.random() * (i + 1));
++    [copy[i], copy[j]] = [copy[j], copy[i]];
++  }
++  return copy;
++}
++
++function pickOptions(turn, count) {
++  const size = Math.max(2, Math.min(count, turn.options.length));
++  const ranked = turn.options.slice().sort((x, y) => y.score - x.score).slice(0, size);
++  return shuffle(ranked);
++}
++
++function judgeChoice(options, index) {
++  if (index < 0 || index >= options.length) return null;
++  const option = options[index];
++  const best = options.reduce((top, item) => (item.score > top.score ? item : top), options[0]);
++  return { score: option.score, comment: option.comment, best: best.text, answer: option.text };
++}
++
++function judgeTyping(turn, text) {
++  const bestOption = turn.options.reduce((top, item) => (item.score > top.score ? item : top), turn.options[0]);
++  const reference = bestOption.text;
++  const lowered = text.toLowerCase();
++  const ratio = similarity(lowered, reference.toLowerCase());
++  const hits = turn.keywords.filter((keyword) => lowered.includes(keyword.toLowerCase())).length;
++
++  let base;
++  let comment;
++  if (ratio >= 0.7) {
++    base = SCORE_BEST;
++    comment = '表达与参考说法高度接近，可以直接用到真实场景里。';
++  } else if (hits >= 2) {
++    base = SCORE_GOOD;
++    comment = '关键信息都说到了，再打磨一下用词会更地道。';
++  } else if (hits === 1 || ratio >= 0.35) {
++    base = SCORE_WEAK;
++    comment = '部分信息对得上，但表达和场景要求还有距离。';
++  } else {
++    base = SCORE_BAD;
++    comment = '没抓住本轮的关键信息，先看看参考说法再试。';
++  }
++
++  const issues = checkGrammar(text);
++  const penalty = Math.min(issues.length, 3);
++  const score = Math.max(0, base - penalty);
++  if (penalty) comment += `（${penalty} 处语法问题，扣 ${penalty} 分）`;
++
++  return { score, comment, best: reference, answer: text, issues };
++}
++
++function ratingStars(rate) {
++  if (rate >= 0.95) return 5;
++  if (rate >= 0.8) return 4;
++  if (rate >= 0.65) return 3;
++  if (rate >= 0.45) return 2;
++  return 1;
++}
++
++/* ---------------- 对局引擎（对应 app.py 的路由） ---------------- */
++
++let CURRENT = null;
++
++function buildTurn(session) {
++  const scene = sceneById(session.scene_id);
++  const turn = scene.turns[session.turn_index];
++  const payload = {
++    index: session.turn_index + 1,
++    total: scene.turns.length,
++    npc: turn.npc,
++    hint: session.show_hint ? turn.hint : null,
++  };
++  if (session.mode === 'choice') {
++    session.current_options = pickOptions(turn, session.option_count);
++    payload.options = session.current_options.map((item) => ({ text: item.text }));
++  } else {
++    session.current_options = null;
++  }
++  return payload;
++}
++
++function sessionView(session) {
++  return {
++    session_id: session.id,
++    scene_id: session.scene_id,
++    scene_name: session.scene_name,
++    difficulty: session.difficulty,
++    difficulty_name: session.difficulty_name,
++    mode: session.mode,
++    score: session.score,
++    max_score: session.max_score,
++    lives: session.lives,
++    combo: session.combo,
++    best_combo: session.best_combo,
++    turn: buildTurn(session),
++  };
++}
++
++function finishSession(session) {
++  const scene = sceneById(session.scene_id);
++  const rate = session.max_score ? session.score / session.max_score : 0;
++  const progress = getProgress();
++  if (session.score > (progress.best_scores[scene.id] || 0)) progress.best_scores[scene.id] = session.score;
++  progress.total_rounds += 1;
++  progress.last_played = now();
++
++  let unlocked = null;
++  if (rate >= PASS_RATE) {
++    const ids = allScenes().map((item) => item.id);
++    const position = ids.indexOf(scene.id);
++    if (position >= 0 && position + 1 < ids.length) {
++      const next = allScenes()[position + 1];
++      if (!progress.unlocked.includes(next.id)) {
++        unlocked = next;
++        progress.unlocked.push(next.id);
++      }
++    }
++  }
++  saveProgress(progress);
++
++  const entries = readStore(KEY_BOARD, []);
++  const board = Array.isArray(entries) ? entries : [];
++  board.push({
++    scene: scene.name,
++    score: session.score,
++    max_score: session.max_score,
++    rate: Math.round(rate * 1000) / 1000,
++    difficulty: session.difficulty_name,
++    mode: session.mode === 'typing' ? '自由输入' : '选项',
++    time: now(),
++  });
++  board.sort((x, y) => (y.rate - x.rate) || (y.score - x.score));
++  writeStore(KEY_BOARD, board.slice(0, 20));
++
++  return {
++    finished: true,
++    scene_name: scene.name,
++    score: session.score,
++    max_score: session.max_score,
++    rate: Math.round(rate * 1000) / 1000,
++    stars: ratingStars(rate),
++    best_combo: session.best_combo,
++    passed: rate >= PASS_RATE,
++    unlocked: unlocked ? { id: unlocked.id, name: unlocked.name, icon: unlocked.icon } : null,
++    best: progress.best_scores[scene.id] || 0,
++    records: session.records,
++  };
++}
++
++function createSession(sceneId, difficulty, mode) {
++  const scene = sceneById(sceneId);
++  if (!scene) throw new Error('场景不存在');
++  const progress = getProgress();
++  if (!progress.unlocked.includes(scene.id) && !scene.ai) throw new Error('该场景尚未解锁，先把前一关练到 60%');
++
++  const config = DIFFICULTIES[difficulty] || DIFFICULTIES['2'];
++  const session = {
++    id: 's-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8),
++    scene_id: scene.id,
++    scene_name: scene.name,
++    difficulty,
++    difficulty_name: config.name,
++    mode,
++    option_count: config.option_count,
++    show_hint: config.show_hint,
++    lives: config.lives,
++    turn_index: 0,
++    score: 0,
++    max_score: 0,
++    combo: 0,
++    best_combo: 0,
++    records: [],
++    current_options: null,
++  };
++  CURRENT = session;
++  const view = sessionView(session);
++  view.setting = scene.setting;
++  view.goal = scene.goal;
++  view.npc = scene.npc;
++  return view;
++}
++
++function answerSession(sessionId, payload) {
++  const session = CURRENT;
++  if (!session || session.id !== sessionId) throw new Error('会话已过期，请重新开始一局');
++
++  const scene = sceneById(session.scene_id);
++  const turn = scene.turns[session.turn_index];
++  let result;
++
++  if (session.mode === 'choice') {
++    if (payload.choice_index === undefined || payload.choice_index === null) throw new Error('选项模式需要传 choice_index');
++    result = judgeChoice(session.current_options || [], payload.choice_index);
++    if (!result) throw new Error('选项下标超出范围');
++  } else {
++    const text = (payload.text || '').trim();
++    if (!text) throw new Error('提交内容不能为空');
++    if (hasChinese(text)) throw new Error('这一轮请用英文作答');
++    result = judgeTyping(turn, text);
++  }
++
++  session.score += result.score;
++  session.max_score += Math.max(...turn.options.map((option) => option.score));
++  session.records.push({
++    turn: session.turn_index + 1,
++    npc: turn.npc,
++    answer: result.answer,
++    score: result.score,
++    best: result.best,
++  });
++
++  if (result.score >= SCORE_BEST) {
++    session.combo += 1;
++    session.best_combo = Math.max(session.best_combo, session.combo);
++  } else {
++    session.combo = 0;
++  }
++  if (result.score === SCORE_BAD) session.lives -= 1;
++
++  const feedback = {
++    score: result.score,
++    comment: result.comment,
++    best: result.best,
++    issues: result.issues || [],
++    lives: session.lives,
++    combo: session.combo,
++  };
++
++  session.turn_index += 1;
++  const done = session.turn_index >= scene.turns.length || session.lives <= 0;
++  if (done) {
++    feedback.result = finishSession(session);
++    CURRENT = null;
++    return feedback;
++  }
++  feedback.next = sessionView(session);
++  return feedback;
++}
++
++/* ---------------- 统一请求层：核心走本地，AI 走后端 ---------------- */
++
++function aiBase() {
++  return (localStorage.getItem(KEY_AI_BASE) || '').replace(/\/+$/, '');
++}
++
++async function aiApi(path, body) {
++  const base = aiBase();
++  if (!base) throw new Error('还没有配置 AI 后端，去「我的」里填一个地址');
++  let response;
++  try {
++    response = await fetch(base + path, {
++      method: 'POST',
++      headers: { 'Content-Type': 'application/json', 'X-Player-Id': playerId() },
++      body: JSON.stringify(body),
++    });
++  } catch (error) {
++    throw new Error('连不上 AI 后端，检查地址和网络（跨域需要后端开启 CORS）');
++  }
++  const data = await response.json().catch(() => ({}));
++  if (!response.ok) {
++    const detail = typeof data.detail === 'string' ? data.detail : `后端返回 ${response.status}`;
++    throw new Error(detail);
++  }
++  return data;
++}
++
++async function api(path, options = {}) {
++  const body = options.body ? JSON.parse(options.body) : {};
++  if (path.startsWith('/api/ai/')) return aiApi(path, body);
++
++  switch (path) {
++    case '/api/meta':
++      return {
++        version: '3.0.0',
++        scene_count: allScenes().length,
++        turn_count: allScenes().reduce((sum, scene) => sum + scene.turns.length, 0),
++        ai_enabled: !!aiBase(),
++        difficulties: Object.keys(DIFFICULTIES).map((key) => ({ key, ...DIFFICULTIES[key] })),
++        pass_rate: PASS_RATE,
++      };
++    case '/api/scenes': {
++      const progress = getProgress();
++      return { scenes: allScenes().map((scene) => sceneBrief(scene, progress)) };
++    }
++    case '/api/session':
++      return createSession(body.scene_id, body.difficulty || '2', body.mode || 'choice');
++    case '/api/answer':
++      return answerSession(body.session_id, body);
++    case '/api/progress': {
++      const progress = getProgress();
++      return {
++        unlocked: progress.unlocked,
++        best_scores: progress.best_scores,
++        total_rounds: progress.total_rounds,
++        last_played: progress.last_played,
++        total_best: Object.values(progress.best_scores).reduce((sum, value) => sum + value, 0),
++      };
++    }
++    case '/api/leaderboard':
++      return { entries: readStore(KEY_BOARD, []) };
++    default:
++      throw new Error('接口不存在');
++  }
++}
++
++let toastTimer = null;
++function toast(message) {
++  const node = $('toast');
++  node.textContent = message;
++  node.classList.remove('hidden');
++  clearTimeout(toastTimer);
++  toastTimer = setTimeout(() => node.classList.add('hidden'), 2400);
++}
++
++function scrollToBottom() {
++  window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
++}
++
++function setView(name) {
++  ['home', 'game', 'result', 'rank', 'me', 'ai'].forEach((view) => {
++    $('view-' + view).classList.toggle('hidden', view !== name);
++  });
++  document.querySelectorAll('.tab').forEach((tab) => {
++    tab.classList.toggle('active', tab.dataset.view === name);
++  });
++  document.querySelector('.tabbar').style.display = (name === 'game' || name === 'ai') ? 'none' : 'flex';
++  window.scrollTo({ top: 0, behavior: 'smooth' });
++}
++
++/* ---------------- 首页 ---------------- */
++
++async function loadMeta() {
++  state.meta = await api('/api/meta');
++  $('subtitle').textContent = `English Talk Quest · v${state.meta.version}`;
++  $('hero-stats').innerHTML = [
++    `<div><b>${state.meta.scene_count}</b>场景</div>`,
++    `<div><b>${state.meta.turn_count}</b>轮对话</div>`,
++    `<div><b>${state.meta.ai_enabled ? '已配' : '纯离线'}</b>AI</div>`,
++  ].join('');
++  renderDifficultyChips();
++}
++
++function renderDifficultyChips() {
++  const box = $('chips-difficulty');
++  box.innerHTML = '';
++  state.meta.difficulties.forEach((item) => {
++    const button = document.createElement('button');
++    button.className = 'chip' + (item.key === state.difficulty ? ' active' : '');
++    button.textContent = `${item.name} · ${item.option_count} 选项`;
++    button.title = `机会 ${item.lives} 次${item.show_hint ? '，有提示' : '，无提示'}`;
++    button.onclick = () => {
++      state.difficulty = item.key;
++      renderDifficultyChips();
++    };
++    box.appendChild(button);
++  });
++}
++
++async function loadScenes() {
++  const data = await api('/api/scenes');
++  state.scenes = data.scenes;
++  const list = $('scene-list');
++  list.innerHTML = '';
++  state.scenes.forEach((scene) => {
++    const card = document.createElement('div');
++    card.className = 'scene' + (scene.unlocked ? '' : ' locked');
++    const bestText = scene.best ? `最高 ${scene.best}/${scene.full}` : '未开始';
++    card.innerHTML = `
++      <div class="scene-icon">${scene.unlocked ? scene.icon : '🔒'}</div>
++      <div class="scene-main">
++        <div class="scene-name">${scene.name}${scene.ai ? '<span class="tag-ai">AI</span>' : ''}<small>${scene.name_en}</small></div>
++        <div class="scene-meta">
++          <span>${'★'.repeat(scene.level)}${'☆'.repeat(Math.max(0, 3 - scene.level))}</span>
++          <span>${scene.turns} 轮</span>
++        </div>
++      </div>
++      <div class="scene-best ${scene.best ? '' : 'dim'}">${bestText}</div>`;
++    card.onclick = () => {
++      if (!scene.unlocked) {
++        toast('先练到前一关 60% 才能解锁这里');
++        return;
++      }
++      openSheet(scene);
++    };
++    list.appendChild(card);
++  });
++}
++
++/* ---------------- 设置面板 ---------------- */
++
++function openSheet(scene) {
++  state.scene = scene;
++  $('sheet-title').textContent = scene.name;
++  $('sheet-sub').textContent = scene.name_en;
++  $('sheet-goal').textContent = `目标：${scene.goal}　情境：${scene.setting}`;
++  $('sheet').classList.remove('hidden');
++}
++
++function closeSheet() {
++  $('sheet').classList.add('hidden');
++}
++
++/* ---------------- 游戏 ---------------- */
++
++async function startSession() {
++  if (!state.scene || state.busy) return;
++  state.busy = true;
++  try {
++    const data = await api('/api/session', {
++      method: 'POST',
++      body: JSON.stringify({ scene_id: state.scene.id, difficulty: state.difficulty, mode: state.mode }),
++    });
++    state.session = data;
++    state.sessionSceneId = data.scene_id;
++    closeSheet();
++    $('chat').innerHTML = '';
++    $('answer-area').innerHTML = '';
++    setView('game');
++    $('game-score').textContent = '0 分';
++    $('game-lives').textContent = '❤'.repeat(data.lives);
++    $('progress-bar').style.width = '0%';
++    addSys(`场景：${data.setting}　对手：${data.npc}`);
++    renderTurn(data.turn, true);
++  } catch (error) {
++    toast(error.message);
++  } finally {
++    state.busy = false;
++  }
++}
++
++function addBubble(kind, text, who) {
++  const node = document.createElement('div');
++  node.className = 'bubble ' + kind;
++  if (who) {
++    const label = document.createElement('div');
++    label.className = 'who';
++    label.textContent = who;
++    node.appendChild(label);
++  }
++  node.appendChild(document.createTextNode(text));
++  $('chat').appendChild(node);
++  scrollToBottom();
++  return node;
++}
++
++function addSys(text) {
++  addBubble('sys', text);
++}
++
++function renderTurn(turn, first) {
++  const session = state.session;
++  $('progress-bar').style.width = `${((turn.index - 1) / turn.total) * 100}%`;
++  addBubble('npc', turn.npc, `第 ${turn.index}/${turn.total} 轮`);
++  if (turn.hint) addSys('提示：' + turn.hint);
++
++  const area = $('answer-area');
++  area.innerHTML = '';
++
++  if (session.mode === 'typing') {
++    const box = document.createElement('div');
++    box.className = 'typing-box';
++    const input = document.createElement('textarea');
++    input.placeholder = '用英文回答，写完整句子';
++    input.rows = 2;
++    const send = document.createElement('button');
++    send.className = 'btn primary';
++    send.textContent = '发送';
++    const submit = () => {
++      const text = input.value.trim();
++      if (text) submitAnswer({ text });
++    };
++    send.onclick = submit;
++    input.addEventListener('keydown', (event) => {
++      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || !event.shiftKey)) {
++        event.preventDefault();
++        submit();
++      }
++    });
++    box.appendChild(input);
++    box.appendChild(send);
++    area.appendChild(box);
++    if (!first) setTimeout(() => input.focus(), 150);
++  } else {
++    (turn.options || []).forEach((option, index) => {
++      const button = document.createElement('button');
++      button.className = 'opt';
++      button.innerHTML = `<span class="tag">${'ABCD'[index]}</span>${option.text}`;
++      button.onclick = () => submitAnswer({ choice_index: index });
++      area.appendChild(button);
++    });
++  }
++}
++
++function lockAnswers() {
++  $('answer-area').querySelectorAll('button, textarea').forEach((node) => {
++    node.disabled = true;
++  });
++}
++
++async function submitAnswer(payload) {
++  if (state.busy || !state.session) return;
++  state.busy = true;
++  lockAnswers();
++
++  const chosen = payload.text !== undefined
++    ? payload.text
++    : (state.session.turn.options[payload.choice_index] || {}).text;
++  if (chosen) addBubble('me', chosen);
++
++  try {
++    const data = await api('/api/answer', {
++      method: 'POST',
++      body: JSON.stringify({ session_id: state.session.session_id, ...payload }),
++    });
++
++    $('game-lives').textContent = data.lives > 0 ? '❤'.repeat(data.lives) : '💔';
++    const total = state.session.score + data.score;
++    $('game-score').textContent = `${total} 分`;
++
++    const card = document.createElement('div');
++    card.className = 'feedback';
++    const cls = data.score >= 10 ? 's10' : data.score >= 7 ? 's7' : data.score >= 3 ? 's3' : 's0';
++    let html = `<div class="score-line"><span class="score ${cls}">+${data.score} 分</span>${data.combo > 1 ? `<span class="tip">连击 ×${data.combo}</span>` : ''}</div><div>${data.comment}</div>`;
++    if (data.best) html += `<div class="best">参考说法：<b>${data.best}</b></div>`;
++    if (data.issues && data.issues.length) {
++      html += '<ul>' + data.issues.map((issue) => `<li>${issue.wrong} → ${issue.right}（${issue.explain}）</li>`).join('') + '</ul>';
++    }
++    card.innerHTML = html;
++    $('chat').appendChild(card);
++    scrollToBottom();
++
++    state.session.score = total;
++    if (data.result) {
++      state.session.lives = data.lives;
++      setTimeout(() => showResult(data.result), 900);
++    } else if (data.next) {
++      state.session = data.next;
++      state.session.score = total;
++      setTimeout(() => {
++        $('answer-area').innerHTML = '';
++        renderTurn(data.next.turn, false);
++      }, 850);
++    }
++  } catch (error) {
++    toast(error.message);
++    const area = $('answer-area');
++    area.querySelectorAll('button, textarea').forEach((node) => (node.disabled = false));
++  } finally {
++    state.busy = false;
++  }
++}
++
++/* ---------------- 结算 ---------------- */
++
++function showResult(result) {
++  state.lastResult = result;
++  $('result-ai').classList.add('hidden');
++  $('result-ai').innerHTML = '';
++  $('result-stars').textContent = '★'.repeat(result.stars) + '☆'.repeat(5 - result.stars);
++  $('result-score').textContent = result.score;
++  $('result-full').textContent = ` / ${result.max_score}`;
++  $('result-rate').textContent = `得分率 ${Math.round(result.rate * 100)}%　${result.passed ? '已通关' : '未达 60%'}`;
++  $('result-rows').innerHTML = [
++    `<div class="result-row"><span>最高连击</span><b>×${result.best_combo}</b></div>`,
++    `<div class="result-row"><span>本场景最好成绩</span><b>${result.best} 分</b></div>`,
++    result.unlocked
++      ? `<div class="result-row"><span>新解锁</span><b>${result.unlocked.icon} ${result.unlocked.name}</b></div>`
++      : '',
++  ].join('');
++
++  const review = $('result-review');
++  review.innerHTML = '<div class="section-title"><span>逐轮回看</span></div>';
++  result.records.forEach((record) => {
++    const item = document.createElement('div');
++    item.className = 'review-item';
++    item.innerHTML = `<div class="rv-npc">${record.turn}. ${record.npc}</div><div>你：${record.answer}</div><div class="rv-best">参考：${record.best}</div>`;
++    review.appendChild(item);
++  });
++
++  $('progress-bar').style.width = '100%';
++  setView('result');
++  refreshSideViews();
++}
++
++/* ---------------- 排行榜 / 我的 ---------------- */
++
++async function loadRank() {
++  const data = await api('/api/leaderboard');
++  const list = $('rank-list');
++  if (!data.entries.length) {
++    list.innerHTML = '<div class="about">还没有记录，去练一局吧。</div>';
++    return;
++  }
++  list.innerHTML = data.entries.map((entry, index) => `
++    <div class="rank-row">
++      <div class="rank-no">${index + 1}</div>
++      <div class="rank-main">${entry.scene}<br><small>${entry.difficulty} · ${entry.mode} · ${entry.time}</small></div>
++      <div class="rank-score">${entry.score}/${entry.max_score}</div>
++    </div>`).join('');
++}
++
++async function loadMe() {
++  const data = await api('/api/progress');
++  const unlocked = data.unlocked.length;
++  $('me-stats').innerHTML = `
++    <div class="stat"><b>${data.total_rounds}</b><span>练习局数</span></div>
++    <div class="stat"><b>${unlocked}</b><span>已解锁场景</span></div>
++    <div class="stat"><b>${data.total_best}</b><span>累计最好分</span></div>`;
++  $('ai-base').value = aiBase();
++  $('ai-state').textContent = aiBase()
++    ? `当前后端：${aiBase()}（AI 三个功能已开启）`
++    : '当前未配置后端，正在纯离线模式运行；判分、解锁、排行榜都不受影响。';
++}
++
++function refreshSideViews() {
++  loadScenes().catch(() => {});
++  loadMe().catch(() => {});
++}
++
++/* ---------------- AI 增强 ---------------- */
++
++function aiOffHint() {
++  return '还没配 AI 后端：去「我的」里填后端地址才能用 AI，离线练习不受影响';
++}
++
++async function aiReview() {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  const records = (state.lastResult && state.lastResult.records) || [];
++  if (!records.length) return;
++  const weakest = records.reduce((sum, item) => (item.score < sum.score ? item : sum), records[0]);
++  const box = $('result-ai');
++  box.classList.remove('hidden');
++  box.innerHTML = '<div class="ai-label">AI 助教 · 正在看你的回答</div>稍等，正在生成点评……';
++
++  try {
++    const data = await api('/api/ai/review', {
++      method: 'POST',
++      body: JSON.stringify({
++        scene_id: state.sessionSceneId,
++        npc_line: weakest.npc,
++        answer: weakest.answer,
++        reference: weakest.best,
++      }),
++    });
++    box.innerHTML = `<div class="ai-label">AI 助教 · 第 ${weakest.turn} 轮点评（这局最低分的一句）</div>${data.review}`;
++  } catch (error) {
++    box.innerHTML = `<div class="ai-label">AI 助教</div>${error.message}`;
++  }
++}
++
++function addAiBubble(kind, text, who) {
++  const node = document.createElement('div');
++  node.className = 'bubble ' + kind;
++  if (who) {
++    const label = document.createElement('div');
++    label.className = 'who';
++    label.textContent = who;
++    node.appendChild(label);
++  }
++  node.appendChild(document.createTextNode(text));
++  $('ai-chat').appendChild(node);
++  scrollToBottom();
++  return node;
++}
++
++function openRoleplay(scene) {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  state.roleplay = { scene, messages: [] };
++  closeSheet();
++  $('ai-scene-name').textContent = scene.name;
++  $('ai-scene-npc').textContent = `AI 扮演 ${scene.npc} · 开放式对话，不计分`;
++  $('ai-chat').innerHTML = '';
++  $('ai-input').value = '';
++  setView('ai');
++  sendRoleplay('');
++}
++
++async function sendRoleplay(text) {
++  const roleplay = state.roleplay;
++  if (!roleplay.scene) return;
++  text = (text || '').trim();
++  if (text) {
++    addAiBubble('me', text);
++    roleplay.messages.push({ role: 'user', content: text });
++  }
++  const thinking = addAiBubble('sys', '对方正在打字…');
++
++  try {
++    const data = await api('/api/ai/roleplay', {
++      method: 'POST',
++      body: JSON.stringify({
++        scene_id: roleplay.scene.id,
++        messages: roleplay.messages.length ? roleplay.messages : [{ role: 'user', content: 'Please start the conversation in character.' }],
++      }),
++    });
++    thinking.remove();
++    roleplay.messages.push({ role: 'assistant', content: data.reply });
++    addAiBubble('npc', data.reply, roleplay.scene.npc);
++  } catch (error) {
++    thinking.remove();
++    addAiBubble('sys', error.message);
++  }
++}
++
++async function generateScene() {
++  if (!state.meta || !state.meta.ai_enabled) {
++    toast(aiOffHint());
++    return;
++  }
++  const input = $('ai-theme');
++  const theme = input.value.trim();
++  if (!theme) {
++    toast('先写一个想练的主题');
++    return;
++  }
++  const button = $('btn-ai-scene');
++  button.disabled = true;
++  button.textContent = '生成中…';
++
++  try {
++    const data = await api('/api/ai/scene', {
++      method: 'POST',
++      body: JSON.stringify({ theme, level: 2 }),
++    });
++    input.value = '';
++    // 后端回传完整场景，顺手存进本机，下次打开还在
++    const detail = data.detail || data.scene;
++    const saved = readStore(KEY_AI_SCENES, []);
++    const list = Array.isArray(saved) ? saved : [];
++    if (detail && Array.isArray(detail.turns) && !list.some((item) => item.id === detail.id)) {
++      list.push({ ...detail, ai: true });
++      writeStore(KEY_AI_SCENES, list);
++    }
++    await loadAiScenes();
++    toast(`已生成「${data.scene.name}」，${data.scene.turns} 轮，可以直接开练`);
++    await loadScenes();
++  } catch (error) {
++    toast(error.message);
++  } finally {
++    button.disabled = false;
++    button.textContent = '生成';
++  }
++}
++
++/* ---------------- 启动 ---------------- */
++
++async function loadAiScenes() {
++  const saved = readStore(KEY_AI_SCENES, []);
++  AI_SCENES = (Array.isArray(saved) ? saved : []).filter((scene) => scene && scene.id && Array.isArray(scene.turns) && scene.turns.length);
++  AI_SCENES.forEach((scene) => {
++    scene.ai = true;
++    scene.icon = scene.icon || '🤖';
++    scene.level = scene.level || 2;
++  });
++}
++
++async function loadBaseScenes() {
++  const response = await fetch('scenes.json', { cache: 'no-cache' });
++  if (!response.ok) throw new Error('题库加载失败');
++  const data = await response.json();
++  BASE_SCENES = (data.scenes || []).slice();
++}
++
++function bindAiSettings() {
++  $('btn-save-ai').onclick = () => {
++    const raw = $('ai-base').value.trim().replace(/\/+$/, '');
++    if (raw && !/^https?:\/\//i.test(raw)) {
++      toast('地址要以 http:// 或 https:// 开头');
++      return;
++    }
++    if (raw) localStorage.setItem(KEY_AI_BASE, raw);
++    else localStorage.removeItem(KEY_AI_BASE);
++    $('me-stats').textContent = '';
++    loadMeta().catch(() => {});
++    loadMe().catch(() => {});
++    toast(raw ? '已保存，AI 功能开启' : '已切回纯离线模式');
++  };
++}
++
++async function bindEvents() {
++  document.querySelectorAll('.tab').forEach((tab) => {
++    tab.onclick = () => {
++      const view = tab.dataset.view;
++      setView(view);
++      if (view === 'rank') loadRank().catch((error) => toast(error.message));
++      if (view === 'me') loadMe().catch((error) => toast(error.message));
++      if (view === 'home') refreshSideViews();
++    };
++  });
++
++  $('sheet-close').onclick = closeSheet;
++  $('sheet').querySelector('.sheet-mask').onclick = closeSheet;
++  $('btn-start').onclick = startSession;
++
++  document.querySelectorAll('#chips-mode .chip').forEach((chip) => {
++    chip.onclick = () => {
++      state.mode = chip.dataset.mode;
++      document.querySelectorAll('#chips-mode .chip').forEach((item) => item.classList.toggle('active', item === chip));
++    };
++  });
++
++  $('btn-quit').onclick = () => {
++    if (confirm('退出本局？当前进度不会保存。')) {
++      state.session = null;
++      setView('home');
++      refreshSideViews();
++    }
++  };
++
++  $('btn-again').onclick = () => {
++    setView('home');
++    if (state.scene) startSession();
++  };
++
++  $('btn-back').onclick = () => {
++    setView('home');
++    refreshSideViews();
++  };
++
++  $('btn-help').onclick = () => {
++    toast('选一个场景 → 选难度 → 每轮挑一句最合适的回应，60% 通关并解锁下一关');
++  };
++
++  $('btn-ai-review').onclick = aiReview;
++  $('btn-ai-chat').onclick = () => {
++    if (state.scene) openRoleplay(state.scene);
++  };
++  $('btn-ai-scene').onclick = generateScene;
++  $('ai-theme').addEventListener('keydown', (event) => {
++    if (event.key === 'Enter') {
++      event.preventDefault();
++      generateScene();
++    }
++  });
++  $('btn-ai-back').onclick = () => {
++    state.roleplay = { scene: null, messages: [] };
++    setView('home');
++    refreshSideViews();
++  };
++  const sendAi = () => {
++    const input = $('ai-input');
++    const text = input.value.trim();
++    if (!text) return;
++    input.value = '';
++    sendRoleplay(text);
++  };
++  $('btn-ai-send').onclick = sendAi;
++  $('ai-input').addEventListener('keydown', (event) => {
++    if (event.key === 'Enter' && !event.shiftKey) {
++      event.preventDefault();
++      sendAi();
++    }
++  });
++
++  bindAiSettings();
++}
++
++(async function init() {
++  try {
++    await loadBaseScenes();
++    await loadAiScenes();
++    await bindEvents();
++    await loadMeta();
++    await loadScenes();
++    playerId();
++  } catch (error) {
++    $('scene-list').innerHTML = `<div class="about">加载失败：${error.message}</div>`;
++  }
++})();
+\ No newline at end of file
+diff --git a/docs/index.html b/docs/index.html
+new file mode 100644
+index 0000000..bf213a9
+--- /dev/null
++++ b/docs/index.html
+@@ -0,0 +1,162 @@
++<!DOCTYPE html>
++<html lang="zh-CN">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
++<meta name="theme-color" content="#0b1020">
++<meta name="description" content="英语对话练习游戏：咖啡馆点单、机场值机、面试、看病等 8 个真实场景，纯离线判分，手机电脑都能玩。">
++<title>英语对话练习 · English Talk Quest</title>
++<link rel="stylesheet" href="style.css">
++</head>
++<body>
++
++<header class="topbar">
++  <div class="brand">
++    <span class="logo">ETQ</span>
++    <div class="brand-text">
++      <h1>英语对话练习</h1>
++      <p id="subtitle">English Talk Quest</p>
++    </div>
++  </div>
++  <button id="btn-help" class="icon-btn" aria-label="玩法说明">?</button>
++</header>
++
++<main id="app">
++
++  <!-- 首页：场景列表 -->
++  <section id="view-home" class="view">
++    <div class="hero">
++      <h2>在真实场景里练一句能说出口的话</h2>
++      <p>点单、值机、面试、看病…… 选一句回应，立刻知道好在哪、差在哪。</p>
++      <div class="hero-stats" id="hero-stats"></div>
++    </div>
++    <div class="section-title"><span>选择场景</span><span class="tip">通关线 60%</span></div>
++    <div id="scene-list" class="scene-list"><div class="skeleton"></div></div>
++
++    <div class="ai-gen">
++      <div class="ai-gen-title">🤖 AI 生成新场景</div>
++      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的」里填一个后端地址。</p>
++      <div class="typing-box">
++        <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
++        <button id="btn-ai-scene" class="btn ai">生成</button>
++      </div>
++    </div>
++  </section>
++
++  <!-- 游戏页 -->
++  <section id="view-game" class="view hidden">
++    <div class="game-head">
++      <button id="btn-quit" class="icon-btn" aria-label="退出本局">←</button>
++      <div class="progress"><div id="progress-bar"></div></div>
++      <div class="game-meta">
++        <span id="game-score">0 分</span>
++        <span id="game-lives">❤❤❤</span>
++      </div>
++    </div>
++    <div id="chat" class="chat"></div>
++    <div id="answer-area" class="answer"></div>
++  </section>
++
++  <!-- 结算页 -->
++  <section id="view-result" class="view hidden">
++    <div class="result-card">
++      <div class="result-stars" id="result-stars">★★★★★</div>
++      <div class="result-score"><span id="result-score">0</span><small id="result-full">/ 40</small></div>
++      <div class="result-rate" id="result-rate">得分率 0%</div>
++      <div class="result-rows" id="result-rows"></div>
++      <div class="result-actions">
++        <button id="btn-again" class="btn primary">再来一局</button>
++        <button id="btn-back" class="btn">换个场景</button>
++      </div>
++      <button id="btn-ai-review" class="btn ai block">🤖 让 AI 点评这一局</button>
++      <div id="result-ai" class="ai-box hidden"></div>
++    </div>
++    <div class="result-review" id="result-review"></div>
++  </section>
++
++  <!-- AI 自由对话 -->
++  <section id="view-ai" class="view hidden">
++    <div class="game-head">
++      <button id="btn-ai-back" class="icon-btn" aria-label="返回">←</button>
++      <div class="ai-head-text">
++        <b id="ai-scene-name">自由对话</b>
++        <small id="ai-scene-npc"></small>
++      </div>
++    </div>
++    <div id="ai-chat" class="chat"></div>
++    <div class="typing-box">
++      <textarea id="ai-input" rows="2" placeholder="用英文说一句，AI 会以角色身份接话"></textarea>
++      <button id="btn-ai-send" class="btn primary">发送</button>
++    </div>
++  </section>
++
++  <!-- 排行榜 -->
++  <section id="view-rank" class="view hidden">
++    <div class="section-title"><span>本机排行榜</span><span class="tip">按得分率取前 20</span></div>
++    <div id="rank-list" class="rank-list"></div>
++  </section>
++
++  <!-- 我的 -->
++  <section id="view-me" class="view hidden">
++    <div class="section-title"><span>我的进度</span></div>
++    <div id="me-stats" class="me-stats"></div>
++
++    <div class="section-title"><span>AI 增强（可选）</span></div>
++    <div class="ai-gen">
++      <p>离线判分不依赖网络。想用 AI 点评、和 NPC 自由聊、生成新场景，就在这里填写自己部署的 FastAPI 后端地址；不填就一直走纯离线模式。</p>
++      <div class="typing-box">
++        <input id="ai-base" class="text-input" placeholder="例如 http://1.2.3.4:8000" autocomplete="off">
++        <button id="btn-save-ai" class="btn">保存</button>
++      </div>
++      <p id="ai-state" class="tip"></p>
++    </div>
++
++    <div class="section-title"><span>关于</span></div>
++    <div class="about">
++      <p>GitHub Pages 静态版 v3.0 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
++      <p>进度、最高分、排行榜都存在本机浏览器（localStorage），换设备会是一份新进度。</p>
++      <p>接口：<code>GET /api/meta</code>、<code>POST /api/session</code>、<code>POST /api/answer</code>、<code>POST /api/ai/*</code>，详见仓库《部署说明.md》。</p>
++    </div>
++  </section>
++
++</main>
++
++<nav class="tabbar">
++  <button class="tab active" data-view="home"><span>🎯</span>练习</button>
++  <button class="tab" data-view="rank"><span>🏆</span>排行</button>
++  <button class="tab" data-view="me"><span>👤</span>我的</button>
++</nav>
++
++<!-- 开始前的设置面板 -->
++<div id="sheet" class="sheet hidden">
++  <div class="sheet-mask"></div>
++  <div class="sheet-body">
++    <div class="sheet-head">
++      <div>
++        <h3 id="sheet-title">咖啡馆点单</h3>
++        <p id="sheet-sub">At the Coffee Shop</p>
++      </div>
++      <button id="sheet-close" class="icon-btn">✕</button>
++    </div>
++    <p class="sheet-goal" id="sheet-goal"></p>
++    <button id="btn-ai-chat" class="btn ai block">🤖 和 NPC 自由聊（AI 扮演）</button>
++    <div class="sheet-group">
++      <label>难度</label>
++      <div class="chips" id="chips-difficulty"></div>
++    </div>
++    <div class="sheet-group">
++      <label>模式</label>
++      <div class="chips" id="chips-mode">
++        <button class="chip active" data-mode="choice">选项模式</button>
++        <button class="chip" data-mode="typing">自由输入</button>
++      </div>
++    </div>
++    <button id="btn-start" class="btn primary block">开始练习</button>
++  </div>
++</div>
++
++<div id="toast" class="toast hidden"></div>
++
++<script src="app.js"></script>
++</body>
++</html>
+\ No newline at end of file
+diff --git a/docs/scenes.json b/docs/scenes.json
+new file mode 100644
+index 0000000..723e854
+--- /dev/null
++++ b/docs/scenes.json
+@@ -0,0 +1,986 @@
++{
++  "meta": {
++    "app": "英语对话练习游戏",
++    "data_version": "1.1",
++    "note": "场景与台词全部离线存储，新增场景只需在此文件追加一个对象，无需改代码；解锁顺序按难度递增排列。"
++  },
++  "scenes": [
++    {
++      "id": "cafe",
++      "name": "咖啡馆点单",
++      "name_en": "At the Coffee Shop",
++      "icon": "☕",
++      "level": 1,
++      "setting": "早上八点，你走进一家连锁咖啡店，柜台后的咖啡师正忙着收拾杯子。",
++      "goal": "点一杯中杯拿铁，说清冷热与糖量，并完成结账。",
++      "npc": "Barista",
++      "turns": [
++        {
++          "npc": "Good morning! Welcome to Bean There. What can I get for you today?",
++          "hint": "点单时用 I'd like ... 比 I want ... 礼貌得多，后面直接跟名词。",
++          "keywords": [
++            "latte",
++            "like",
++            "please",
++            "medium"
++          ],
++          "options": [
++            {
++              "text": "Good morning! I'd like a medium latte, please.",
++              "score": 10,
++              "comment": "点单三件套齐全：问候 + I'd like + please，语气自然又有礼貌。"
++            },
++            {
++              "text": "I want a coffee.",
++              "score": 7,
++              "comment": "能听懂，但 I want 略显生硬，也没说清要哪种咖啡。"
++            },
++            {
++              "text": "Give me one latte now.",
++              "score": 3,
++              "comment": "祈使句在服务场景偏命令式，容易显得不客气。"
++            },
++            {
++              "text": "Yes, thank you.",
++              "score": 0,
++              "comment": "答非所问：对方在问你要点什么，你并没有下单。"
++            }
++          ]
++        },
++        {
++          "npc": "Sure, one medium latte. Would you like that hot or iced?",
++          "hint": "二选一问句用 hot / iced 直接回答即可，也可以补一句原因。",
++          "keywords": [
++            "hot",
++            "iced",
++            "please",
++            "cold"
++          ],
++          "options": [
++            {
++              "text": "Hot, please. It's a bit chilly this morning.",
++              "score": 10,
++              "comment": "先给答案再补一句理由，是很自然的日常寒暄。"
++            },
++            {
++              "text": "Hot.",
++              "score": 7,
++              "comment": "信息准确，只是少了 please，听起来略短促。"
++            },
++            {
++              "text": "Yes, I like it.",
++              "score": 3,
++              "comment": "没回答 hot 还是 iced，对方无法确定。"
++            },
++            {
++              "text": "No, thanks.",
++              "score": 0,
++              "comment": "这是二选一问题，No 会让对话卡住。"
++            }
++          ]
++        },
++        {
++          "npc": "Got it. Anything else? We also have fresh croissants today.",
++          "hint": "要加购就用 Could I also get ...；不要就说 No, that's all。",
++          "keywords": [
++            "that's all",
++            "no",
++            "croissant",
++            "thanks",
++            "also"
++          ],
++          "options": [
++            {
++              "text": "That's all, thanks. How much is it?",
++              "score": 10,
++              "comment": "干脆结束点单并主动问价格，把话语权交回对方，非常顺畅。"
++            },
++            {
++              "text": "No. How much?",
++              "score": 7,
++              "comment": "意思到了，但连用两个短句略显生硬，加 please 更自然。"
++            },
++            {
++              "text": "I don't want anything.",
++              "score": 3,
++              "comment": "I don't want 否定意味偏重，容易被理解为不耐烦。"
++            },
++            {
++              "text": "Croissant is a kind of bread.",
++              "score": 0,
++              "comment": "在陈述常识，没有回应对方的推销。"
++            }
++          ]
++        },
++        {
++          "npc": "That'll be four fifty. Cash or card?",
++          "hint": "付款回答 + 一句客套收尾，是咖啡店对话最常见的结束方式。",
++          "keywords": [
++            "card",
++            "cash",
++            "here",
++            "thanks"
++          ],
++          "options": [
++            {
++              "text": "Card, please. Here you go.",
++              "score": 10,
++              "comment": "简洁准确，Here you go 是递卡时的固定说法。"
++            },
++            {
++              "text": "I will use card.",
++              "score": 7,
++              "comment": "语法没大问题，但母语者更常说 By card 或 Card, please。"
++            },
++            {
++              "text": "Money.",
++              "score": 3,
++              "comment": "单个名词无法说明支付方式，对方还得再问一遍。"
++            },
++            {
++              "text": "Four fifty is too expensive.",
++              "score": 0,
++              "comment": "突然议价在连锁咖啡店不合适，也偏离了当前对话目标。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "campus",
++      "name": "社团招新",
++      "name_en": "Joining a Club",
++      "icon": "🎓",
++      "level": 1,
++      "setting": "开学第一周，教学楼下摆满了社团摊位，编程社的学长主动叫住了你。",
++      "goal": "回应招新邀请、介绍自己的编程基础，并问出一个有价值的问题。",
++      "npc": "Club Member",
++      "turns": [
++        {
++          "npc": "Hey! Are you interested in joining the coding club?",
++          "hint": "接受邀请后紧跟一句提问，对话才推得动：What do you usually do?",
++          "keywords": [
++            "interested",
++            "yes",
++            "what",
++            "join"
++          ],
++          "options": [
++            {
++              "text": "Yeah, I am. What do you usually do at your meetings?",
++              "score": 10,
++              "comment": "先表态再提问，既能继续对话，也能判断社团是否适合自己。"
++            },
++            {
++              "text": "Yes, I am interested.",
++              "score": 7,
++              "comment": "态度明确，但没有提问，话题容易冷场。"
++            },
++            {
++              "text": "How much money can I get from this club?",
++              "score": 3,
++              "comment": "第一句就问收益，容易给学长留下功利的印象。"
++            },
++            {
++              "text": "I don't like computers at all.",
++              "score": 0,
++              "comment": "对方在招编程社成员，这句直接否定了前提，对话没法继续。"
++            }
++          ]
++        },
++        {
++          "npc": "Cool. We meet every Thursday evening. Do you have any programming experience?",
++          "hint": "回答经验要给证据：I've built two small Python projects。",
++          "keywords": [
++            "python",
++            "project",
++            "little",
++            "experience",
++            "learn"
++          ],
++          "options": [
++            {
++              "text": "A little. I've built two small Python projects for my course.",
++              "score": 10,
++              "comment": "用具体项目说明水平，比空说自己 experienced 可信得多。"
++            },
++            {
++              "text": "Yes, I know Python.",
++              "score": 7,
++              "comment": "信息到位，但没说明掌握到什么程度。"
++            },
++            {
++              "text": "Experience is very important.",
++              "score": 3,
++              "comment": "在评论经验的重要性，没有回答自己有没有经验。"
++            },
++            {
++              "text": "Thursday is my favourite day of the week.",
++              "score": 0,
++              "comment": "答非所问，学长只能再问一次。"
++            }
++          ]
++        },
++        {
++          "npc": "Great, we could use someone like you. Anything you'd like to know about us?",
++          "hint": "问项目、问时间投入，比问人数更能体现你在认真考虑加入。",
++          "keywords": [
++            "project",
++            "what",
++            "working on",
++            "time",
++            "know"
++          ],
++          "options": [
++            {
++              "text": "Yes, what kind of projects is the club working on right now?",
++              "score": 10,
++              "comment": "问正在做的项目，既显得认真，也能立刻判断自己能不能上手。"
++            },
++            {
++              "text": "No, that's all. Thank you.",
++              "score": 7,
++              "comment": "礼貌收尾，但错过了了解社团的机会。"
++            },
++            {
++              "text": "Can I join without doing anything?",
++              "score": 3,
++              "comment": "听起来只想挂名，容易让学长犹豫。"
++            },
++            {
++              "text": "Okay, goodbye.",
++              "score": 0,
++              "comment": "没有回应对方的问题就离开，交流突然中断。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "directions",
++      "name": "街头问路",
++      "name_en": "Asking for Directions",
++      "icon": "🧭",
++      "level": 1,
++      "setting": "你在陌生城市找博物馆，手机没电了，路边一位行人正好停下。",
++      "goal": "礼貌开口问路、听懂路线、确认步行时间并致谢。",
++      "npc": "Passer-by",
++      "turns": [
++        {
++          "npc": "You look a bit lost. Is everything all right?",
++          "hint": "打断别人先用 Excuse me，再说明需求，比直接问路更礼貌。",
++          "keywords": [
++            "excuse me",
++            "museum",
++            "how",
++            "could",
++            "lost"
++          ],
++          "options": [
++            {
++              "text": "Excuse me, could you tell me how to get to the museum?",
++              "score": 10,
++              "comment": "Excuse me + could you tell me 是问路的标准礼貌开场。"
++            },
++            {
++              "text": "Where is museum?",
++              "score": 7,
++              "comment": "能听懂，但漏了冠词 the，语气也偏直接。"
++            },
++            {
++              "text": "Take me to the museum.",
++              "score": 3,
++              "comment": "对陌生人用祈使句，像在下命令。"
++            },
++            {
++              "text": "My phone is dead.",
++              "score": 0,
++              "comment": "对方问你是否需要帮助，你只说了手机没电，没有提出请求。"
++            }
++          ]
++        },
++        {
++          "npc": "The museum? Go straight for two blocks, then turn left at the bank. You can't miss it.",
++          "hint": "复述路线是听懂的关键：So, straight and then left at the bank?",
++          "keywords": [
++            "straight",
++            "left",
++            "bank",
++            "so",
++            "blocks"
++          ],
++          "options": [
++            {
++              "text": "So straight for two blocks, then left at the bank. Got it.",
++              "score": 10,
++              "comment": "复述路线确认理解，走错路的概率大幅下降。"
++            },
++            {
++              "text": "Okay, thank you.",
++              "score": 7,
++              "comment": "礼貌，但没复述；一旦听漏就要再找一次。"
++            },
++            {
++              "text": "Left at the bank? Which bank?",
++              "score": 3,
++              "comment": "追问本身没问题，但漏掉了前面的两个街区，信息不完整。"
++            },
++            {
++              "text": "I don't understand English.",
++              "score": 0,
++              "comment": "与前面用英语问路自相矛盾，对话无法继续。"
++            }
++          ]
++        },
++        {
++          "npc": "That's right. It's about ten minutes on foot. By the way, it closes at five.",
++          "hint": "确认时长用 So about ten minutes?；致谢可说 That's very kind of you。",
++          "keywords": [
++            "ten",
++            "minutes",
++            "thank",
++            "kind",
++            "walk"
++          ],
++          "options": [
++            {
++              "text": "Ten minutes, got it. That's very kind of you, thanks a lot!",
++              "score": 10,
++              "comment": "确认信息 + 真诚致谢，标准收尾。"
++            },
++            {
++              "text": "Thank you very much.",
++              "score": 7,
++              "comment": "礼貌到位，但没回应十分钟和闭馆时间这两条信息。"
++            },
++            {
++              "text": "Ten minutes is too long.",
++              "score": 3,
++              "comment": "抱怨对方的好意，容易让对话尴尬。"
++            },
++            {
++              "text": "Okay, I will run.",
++              "score": 0,
++              "comment": "没有回应对方提醒的闭馆时间，也丢了道谢环节。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "airport",
++      "name": "机场值机",
++      "name_en": "At the Check-in Counter",
++      "icon": "✈",
++      "level": 2,
++      "setting": "起飞前两小时，你拖着行李来到值机柜台，后面还排着队。",
++      "goal": "出示证件、托运行李、选座位，并确认登机口与登机时间。",
++      "npc": "Check-in Agent",
++      "turns": [
++        {
++          "npc": "Good afternoon. May I see your passport and ticket, please?",
++          "hint": "递东西时用 Here you are / Here it is，比 Give you 自然。",
++          "keywords": [
++            "here",
++            "passport",
++            "sure",
++            "of course"
++          ],
++          "options": [
++            {
++              "text": "Of course. Here's my passport and the ticket.",
++              "score": 10,
++              "comment": "先答应再递物，Here's ... 是递东西的地道说法。"
++            },
++            {
++              "text": "Here you are.",
++              "score": 7,
++              "comment": "可以沟通，但没说明递的是护照还是机票，略显含糊。"
++            },
++            {
++              "text": "Take it.",
++              "score": 3,
++              "comment": "祈使句偏命令，服务场景中不够礼貌。"
++            },
++            {
++              "text": "Yes, I have a passport.",
++              "score": 0,
++              "comment": "只是陈述事实，没有把证件递过去，流程无法继续。"
++            }
++          ]
++        },
++        {
++          "npc": "Thank you. How many bags are you checking in today?",
++          "hint": "回答数量用 one / two + 名词，再补一句随身行李会更清楚。",
++          "keywords": [
++            "one",
++            "two",
++            "bag",
++            "suitcase",
++            "check"
++          ],
++          "options": [
++            {
++              "text": "Just one suitcase, and this backpack is my carry-on.",
++              "score": 10,
++              "comment": "数量 + 行李类型 + 随身说明，一次把信息说全，柜台效率最高。"
++            },
++            {
++              "text": "One bag.",
++              "score": 7,
++              "comment": "信息正确，但没有区分托运与随身，可能被再问一次。"
++            },
++            {
++              "text": "A lot of things.",
++              "score": 3,
++              "comment": "A lot of 无法换算成件数，柜台人员无法计费。"
++            },
++            {
++              "text": "I don't know, maybe.",
++              "score": 0,
++              "comment": "托运件数必须明确，含糊回答会卡住整个值机流程。"
++            }
++          ]
++        },
++        {
++          "npc": "Alright. Would you prefer a window or an aisle seat?",
++          "hint": "window seat 靠窗、aisle seat 靠过道；aisle 读 /aɪl/，s 不发音。",
++          "keywords": [
++            "window",
++            "aisle",
++            "seat",
++            "please"
++          ],
++          "options": [
++            {
++              "text": "An aisle seat, please. I like to stretch my legs.",
++              "score": 10,
++              "comment": "回答 + 理由，同时把冠词 an 用对了，是很标准的应答。"
++            },
++            {
++              "text": "Window.",
++              "score": 7,
++              "comment": "能听懂，但只说一个词，礼貌度不足。"
++            },
++            {
++              "text": "Any seat is fine, I don't care.",
++              "score": 3,
++              "comment": "I don't care 容易被听成不在乎、不耐烦。"
++            },
++            {
++              "text": "Yes, please.",
++              "score": 0,
++              "comment": "这是选择疑问句，Yes 无法说明要哪种座位。"
++            }
++          ]
++        },
++        {
++          "npc": "Here's your boarding pass. Gate B12, boarding at 3:20. Any questions?",
++          "hint": "确认信息用 Just to confirm ...；没问题就说 That's all, thank you。",
++          "keywords": [
++            "gate",
++            "confirm",
++            "thank",
++            "no",
++            "boarding"
++          ],
++          "options": [
++            {
++              "text": "Just to confirm, gate B12 at 3:20, right?",
++              "score": 10,
++              "comment": "复述关键信息做确认，是机场、酒店等场景最实用的沟通技巧。"
++            },
++            {
++              "text": "Okay, thank you.",
++              "score": 7,
++              "comment": "礼貌收尾，但没有确认登机口，信息只能靠自己记住。"
++            },
++            {
++              "text": "Where is my plane?",
++              "score": 3,
++              "comment": "问题太大，对方已经告诉你登机口，再问会重复流程。"
++            },
++            {
++              "text": "What is boarding?",
++              "score": 0,
++              "comment": "关键词没抓住，登机时间已经给过了。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "hotel",
++      "name": "酒店入住",
++      "name_en": "Hotel Check-in",
++      "icon": "🏨",
++      "level": 2,
++      "setting": "晚上九点，你拖着行李走进预订好的酒店大堂，前台只有一位接待员。",
++      "goal": "办理入住、报姓名与预订信息、确认早餐时间与退房时间。",
++      "npc": "Receptionist",
++      "turns": [
++        {
++          "npc": "Good evening. Welcome to the Riverside Hotel. Do you have a reservation?",
++          "hint": "有预订就说 I have a reservation under the name ...，under the name 是固定搭配。",
++          "keywords": [
++            "reservation",
++            "booking",
++            "name",
++            "yes",
++            "under"
++          ],
++          "options": [
++            {
++              "text": "Yes, I have a reservation under the name Jiang Kai.",
++              "score": 10,
++              "comment": "直接给出关键信息，前台可以立刻查单，效率最高。"
++            },
++            {
++              "text": "Yes, I booked a room.",
++              "score": 7,
++              "comment": "方向正确，但没报姓名，前台还得追问。"
++            },
++            {
++              "text": "I want a room.",
++              "score": 3,
++              "comment": "听起来像临时要房，与你已有的预订不一致。"
++            },
++            {
++              "text": "The hotel is very beautiful.",
++              "score": 0,
++              "comment": "在夸酒店，没有回答是否有预订。"
++            }
++          ]
++        },
++        {
++          "npc": "Got it. May I have your ID and a credit card for incidentals?",
++          "hint": "incidentals 指押金/杂费；回答用 Sure, here you are 即可。",
++          "keywords": [
++            "sure",
++            "here",
++            "card",
++            "id"
++          ],
++          "options": [
++            {
++              "text": "Sure, here's my ID and my card.",
++              "score": 10,
++              "comment": "应答 + 递物，一句话把两样东西交代清楚。"
++            },
++            {
++              "text": "Here you are.",
++              "score": 7,
++              "comment": "动作对，但没说清递的是什么，前台要自己分辨。"
++            },
++            {
++              "text": "Why do you need my card?",
++              "score": 3,
++              "comment": "质疑合理，但语气偏冲；更礼貌的说法是 Could you explain what it's for?"
++            },
++            {
++              "text": "I don't have a credit card.",
++              "score": 0,
++              "comment": "如果确实没有，应询问能否用现金或借记卡，直接拒绝会让入住中断。"
++            }
++          ]
++        },
++        {
++          "npc": "Thank you. You're in room 508, fifth floor. Breakfast is 7 to 10. Anything else?",
++          "hint": "补问信息用 Could you tell me ...；退房时间用 check-out time。",
++          "keywords": [
++            "check-out",
++            "breakfast",
++            "wifi",
++            "time",
++            "thank"
++          ],
++          "options": [
++            {
++              "text": "Could you tell me the check-out time and the Wi-Fi password?",
++              "score": 10,
++              "comment": "一次问两件最实用的事，Could you tell me 也是礼貌的请求句式。"
++            },
++            {
++              "text": "What time is breakfast?",
++              "score": 7,
++              "comment": "问得对，但对方刚说过 7 点到 10 点，重复提问会显得没听清。"
++            },
++            {
++              "text": "Where is the room?",
++              "score": 3,
++              "comment": "房号已给出，更好的问法是 How do I get to the fifth floor?"
++            },
++            {
++              "text": "Nothing. Good night.",
++              "score": 0,
++              "comment": "还没拿到房卡就道别，流程没走完。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "shopping",
++      "name": "服装店试穿",
++      "name_en": "At a Clothing Store",
++      "icon": "🛍",
++      "level": 2,
++      "setting": "周末的商场，你想买一件外套，店员迎了上来。",
++      "goal": "说明想要的款式与尺码、试穿后提出换码，礼貌完成交涉。",
++      "npc": "Shop Assistant",
++      "turns": [
++        {
++          "npc": "Hi there! Can I help you find anything?",
++          "hint": "说清品类和尺码最省时间：I'm looking for a jacket in size M。",
++          "keywords": [
++            "looking for",
++            "jacket",
++            "size",
++            "medium"
++          ],
++          "options": [
++            {
++              "text": "Yes, please. I'm looking for a jacket in size M.",
++              "score": 10,
++              "comment": "品类加尺码一次说清，店员可以直接带你去对的位置。"
++            },
++            {
++              "text": "I'm just looking, thanks.",
++              "score": 7,
++              "comment": "本身很得体，但和你想买外套的目标不一致，会多绕一圈。"
++            },
++            {
++              "text": "Where is the jacket?",
++              "score": 3,
++              "comment": "没说要什么尺码和款式，店员只能再问一遍。"
++            },
++            {
++              "text": "No.",
++              "score": 0,
++              "comment": "一个单词的拒绝过于生硬，也放弃了被服务的机会。"
++            }
++          ]
++        },
++        {
++          "npc": "Sure, this one is on sale. Would you like to try it on?",
++          "hint": "试穿用 try it on；问试衣间说 Where is the fitting room?",
++          "keywords": [
++            "try",
++            "fitting room",
++            "yes",
++            "where"
++          ],
++          "options": [
++            {
++              "text": "Yes, where is the fitting room?",
++              "score": 10,
++              "comment": "答应试穿并主动问位置，是最有效的回应。"
++            },
++            {
++              "text": "Okay, I'll take it.",
++              "score": 7,
++              "comment": "还没试就决定买，容易买错尺码。"
++            },
++            {
++              "text": "Try what?",
++              "score": 3,
++              "comment": "没听清 try it on 这个词组，说明它还没掌握。"
++            },
++            {
++              "text": "It's too expensive.",
++              "score": 0,
++              "comment": "对方在问要不要试穿，你却跳到了价格，对话错位。"
++            }
++          ]
++        },
++        {
++          "npc": "How does it fit?",
++          "hint": "太小是 a bit tight，太大是 a bit loose，换码用 exchange ... for ...。",
++          "keywords": [
++            "tight",
++            "exchange",
++            "larger",
++            "size",
++            "bigger"
++          ],
++          "options": [
++            {
++              "text": "It's a bit tight. Could I exchange it for a larger size?",
++              "score": 10,
++              "comment": "先描述问题再提出请求，语气礼貌，店员一听就懂。"
++            },
++            {
++              "text": "It's small.",
++              "score": 7,
++              "comment": "意思到了，但没提出换码，店员还得追问一句。"
++            },
++            {
++              "text": "I don't know, maybe good.",
++              "score": 3,
++              "comment": "含糊回答会让试穿环节白走一趟。"
++            },
++            {
++              "text": "Yes, I like the colour.",
++              "score": 0,
++              "comment": "对方问合不合身，你回答颜色，属于答非所问。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "interview",
++      "name": "求职面试",
++      "name_en": "A Job Interview",
++      "icon": "💼",
++      "level": 3,
++      "setting": "你申请了一份实习岗位，面试官拿着你的简历，坐在桌子对面。",
++      "goal": "自我介绍、说明动机、讲清优势，并在最后提出一个有价值的问题。",
++      "npc": "Interviewer",
++      "turns": [
++        {
++          "npc": "Thanks for coming in. Could you tell me a little about yourself?",
++          "hint": "自我介绍用 I'm a ... student majoring in ...，先给身份再给亮点。",
++          "keywords": [
++            "student",
++            "major",
++            "study",
++            "i'm",
++            "university"
++          ],
++          "options": [
++            {
++              "text": "I'm a second-year student majoring in AI, and I've built two small Python projects.",
++              "score": 10,
++              "comment": "身份 + 专业 + 成果，结构清楚，一句话就让面试官有得追问。"
++            },
++            {
++              "text": "My name is Jiang Kai and I am twenty years old.",
++              "score": 7,
++              "comment": "信息没错，但太像表格填写，没体现与岗位相关的亮点。"
++            },
++            {
++              "text": "I am a very hard-working person.",
++              "score": 3,
++              "comment": "只有形容词没有例子，说服力弱。"
++            },
++            {
++              "text": "What do you want to know?",
++              "score": 0,
++              "comment": "把问题推回给面试官，显得没有准备。"
++            }
++          ]
++        },
++        {
++          "npc": "Interesting. Why do you want to work with us?",
++          "hint": "动机题公式：贵公司的某点 + 我的某点 + 因此匹配。",
++          "keywords": [
++            "because",
++            "company",
++            "team",
++            "learn",
++            "interested"
++          ],
++          "options": [
++            {
++              "text": "I've followed your product for a year, and I'd like to learn how a small team ships features so fast.",
++              "score": 10,
++              "comment": "既做了功课又说明自己想学什么，动机具体可信。"
++            },
++            {
++              "text": "Because I need a job.",
++              "score": 7,
++              "comment": "诚实但太单薄，容易让人觉得你只看重收入。"
++            },
++            {
++              "text": "Because your company is famous.",
++              "score": 3,
++              "comment": "夸奖太空泛，任何公司都能套用。"
++            },
++            {
++              "text": "I don't know, I just applied.",
++              "score": 0,
++              "comment": "等于承认没有动机，是面试中的致命回答。"
++            }
++          ]
++        },
++        {
++          "npc": "What would you say is your greatest strength?",
++          "hint": "优势题要配一个具体例子：I'm good at ... For example, ...",
++          "keywords": [
++            "good at",
++            "example",
++            "debug",
++            "team",
++            "patient"
++          ],
++          "options": [
++            {
++              "text": "I'm good at debugging. Last month I traced a data bug that had troubled our team for a week.",
++              "score": 10,
++              "comment": "优势 + 实例 + 结果，是这类问题最有说服力的答法。"
++            },
++            {
++              "text": "I'm a quick learner.",
++              "score": 7,
++              "comment": "常见答案，缺少证据支撑。"
++            },
++            {
++              "text": "I have no weaknesses, so I'm perfect.",
++              "score": 3,
++              "comment": "答非所问，还把优势说得不可信。"
++            },
++            {
++              "text": "Can I skip this question?",
++              "score": 0,
++              "comment": "拒绝回答核心问题，会被认为准备不足。"
++            }
++          ]
++        },
++        {
++          "npc": "Good. Do you have any questions for us?",
++          "hint": "反问环节问工作内容或团队协作，比问薪资更能加分。",
++          "keywords": [
++            "could",
++            "team",
++            "day",
++            "what",
++            "learn"
++          ],
++          "options": [
++            {
++              "text": "Yes, could you describe what a typical day looks like for this role?",
++              "score": 10,
++              "comment": "问岗位日常，既显示认真，也能帮你判断是否合适。"
++            },
++            {
++              "text": "When can I start?",
++              "score": 7,
++              "comment": "显示积极性，但略显着急，通常等对方先提。"
++            },
++            {
++              "text": "How much holiday do I get?",
++              "score": 3,
++              "comment": "第一轮面试就问假期，容易给人不重视工作的印象。"
++            },
++            {
++              "text": "No, I know everything.",
++              "score": 0,
++              "comment": "这句会直接拉低印象分，反问环节几乎等于送分题。"
++            }
++          ]
++        }
++      ]
++    },
++    {
++      "id": "clinic",
++      "name": "看病就医",
++      "name_en": "At the Clinic",
++      "icon": "🩺",
++      "level": 3,
++      "setting": "你嗓子疼了三天，今天来到校医院，诊室里是一位全科医生。",
++      "goal": "描述症状与持续时间、回答医生追问、听懂用药说明。",
++      "npc": "Doctor",
++      "turns": [
++        {
++          "npc": "Good morning. What seems to be the problem?",
++          "hint": "描述症状用 I have a sore throat / I've had a fever since Monday。",
++          "keywords": [
++            "sore throat",
++            "have",
++            "pain",
++            "since",
++            "cough"
++          ],
++          "options": [
++            {
++              "text": "I have a sore throat and a slight fever.",
++              "score": 10,
++              "comment": "症状说清、程度适中，医生可以直接判断方向。"
++            },
++            {
++              "text": "I feel bad.",
++              "score": 7,
++              "comment": "太笼统，医生还得逐项追问。"
++            },
++            {
++              "text": "I think I'm dying.",
++              "score": 3,
++              "comment": "夸张表达会让沟通失焦，也可能让医生误判严重程度。"
++            },
++            {
++              "text": "The weather is terrible today.",
++              "score": 0,
++              "comment": "没有描述任何症状。"
++            }
++          ]
++        },
++        {
++          "npc": "I see. How long have you had the sore throat?",
++          "hint": "持续时间用 for three days 或 since Monday，注意现在完成时。",
++          "keywords": [
++            "three days",
++            "since",
++            "for",
++            "days"
++          ],
++          "options": [
++            {
++              "text": "For about three days, since Monday.",
++              "score": 10,
++              "comment": "for + 时长、since + 起点都用上了，时态也正确。"
++            },
++            {
++              "text": "Three days.",
++              "score": 7,
++              "comment": "信息正确，但缺少介词，完整说法是 For three days。"
++            },
++            {
++              "text": "Yesterday I am sick.",
++              "score": 3,
++              "comment": "时态混乱（应为 I got sick yesterday），时长也没说清。"
++            },
++            {
++              "text": "I don't remember anything.",
++              "score": 0,
++              "comment": "病程是诊断关键信息，完全不提供会让医生难以下判断。"
++            }
++          ]
++        },
++        {
++          "npc": "It's a mild infection. I'll prescribe some medicine. Take it twice a day after meals.",
++          "hint": "听不懂医嘱要当场确认：So twice a day, after meals, right?",
++          "keywords": [
++            "twice",
++            "after meals",
++            "confirm",
++            "understand",
++            "thank"
++          ],
++          "options": [
++            {
++              "text": "So twice a day after meals, right? And for how many days?",
++              "score": 10,
++              "comment": "复述医嘱并追问疗程，是就医场景最该有的安全意识。"
++            },
++            {
++              "text": "Okay, thank you, doctor.",
++              "score": 7,
++              "comment": "礼貌，但没有确认剂量与天数，存在吃错药的风险。"
++            },
++            {
++              "text": "I'll take it whenever I feel bad.",
++              "score": 3,
++              "comment": "与医嘱冲突，自行改剂量很危险。"
++            },
++            {
++              "text": "I don't need medicine.",
++              "score": 0,
++              "comment": "直接拒绝治疗建议，又没有说明理由。"
++            }
++          ]
++        }
++      ]
++    }
++  ]
++}
+\ No newline at end of file
+diff --git a/docs/style.css b/docs/style.css
+new file mode 100644
+index 0000000..723be9c
+--- /dev/null
++++ b/docs/style.css
+@@ -0,0 +1,437 @@
++:root {
++  --bg: #0b1020;
++  --bg-soft: #121a30;
++  --card: #151d34;
++  --card-2: #1b2542;
++  --line: #253054;
++  --text: #e8edff;
++  --muted: #8f9ac0;
++  --accent: #5b8cff;
++  --accent-2: #35d0a5;
++  --warn: #ffb454;
++  --bad: #ff6b6b;
++  --radius: 16px;
++}
++
++* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
++
++html, body {
++  margin: 0;
++  padding: 0;
++  background: radial-gradient(1200px 600px at 50% -10%, #1a2547 0%, var(--bg) 55%);
++  color: var(--text);
++  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
++  min-height: 100%;
++}
++
++body {
++  padding-bottom: calc(72px + env(safe-area-inset-bottom));
++  max-width: 760px;
++  margin: 0 auto;
++}
++
++.topbar {
++  position: sticky;
++  top: 0;
++  z-index: 20;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 14px 18px 10px;
++  background: rgba(11, 16, 32, 0.82);
++  backdrop-filter: blur(12px);
++  border-bottom: 1px solid rgba(37, 48, 84, 0.6);
++}
++
++.brand { display: flex; align-items: center; gap: 12px; }
++
++.logo {
++  width: 38px; height: 38px;
++  display: grid; place-items: center;
++  border-radius: 12px;
++  background: linear-gradient(135deg, var(--accent), #8f6bff);
++  font-weight: 800; font-size: 13px; letter-spacing: 0.5px;
++}
++
++.brand-text h1 { margin: 0; font-size: 17px; font-weight: 700; }
++.brand-text p { margin: 2px 0 0; font-size: 12px; color: var(--muted); letter-spacing: 0.4px; }
++
++.icon-btn {
++  width: 36px; height: 36px;
++  border-radius: 12px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 15px;
++  cursor: pointer;
++}
++.icon-btn:active { transform: scale(0.94); }
++
++main { padding: 16px 16px 8px; }
++.view.hidden { display: none; }
++
++/* ---------------- 首页 ---------------- */
++.hero {
++  padding: 20px;
++  border-radius: 20px;
++  background: linear-gradient(150deg, #1c2a52 0%, #151d34 60%);
++  border: 1px solid var(--line);
++}
++.hero h2 { margin: 0 0 8px; font-size: 19px; line-height: 1.4; }
++.hero p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
++.hero-stats { display: flex; gap: 18px; margin-top: 14px; font-size: 12px; color: var(--muted); }
++.hero-stats b { color: var(--text); font-size: 16px; display: block; margin-bottom: 2px; }
++
++.section-title {
++  display: flex; align-items: baseline; justify-content: space-between;
++  margin: 22px 4px 12px;
++  font-size: 14px; font-weight: 600;
++}
++.section-title .tip { font-size: 12px; color: var(--muted); font-weight: 400; }
++
++.scene-list { display: grid; gap: 10px; }
++.scene {
++  display: flex; align-items: center; gap: 14px;
++  padding: 14px 16px;
++  border-radius: var(--radius);
++  background: var(--card);
++  border: 1px solid var(--line);
++  cursor: pointer;
++  transition: transform 0.12s ease, border-color 0.12s ease;
++}
++.scene:active { transform: scale(0.985); }
++.scene.locked { opacity: 0.45; cursor: not-allowed; }
++.scene-icon {
++  width: 44px; height: 44px; flex: none;
++  display: grid; place-items: center;
++  font-size: 22px;
++  border-radius: 13px;
++  background: var(--card-2);
++}
++.scene-main { flex: 1; min-width: 0; }
++.scene-name { font-size: 15px; font-weight: 600; }
++.scene-name small { color: var(--muted); font-weight: 400; margin-left: 6px; font-size: 12px; }
++.tag-ai {
++  display: inline-block;
++  margin-left: 6px;
++  padding: 1px 6px;
++  border-radius: 6px;
++  font-size: 10px;
++  font-weight: 600;
++  vertical-align: middle;
++  background: rgba(111, 91, 255, 0.25);
++  color: #b9adff;
++}
++.scene-meta { margin-top: 4px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
++.scene-best { font-size: 12px; color: var(--accent-2); white-space: nowrap; }
++.scene-best.dim { color: var(--muted); }
++
++.skeleton {
++  height: 72px; border-radius: var(--radius);
++  background: linear-gradient(90deg, #141c33 25%, #1a2440 50%, #141c33 75%);
++  background-size: 400% 100%;
++  animation: shimmer 1.4s infinite;
++}
++@keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
++
++/* ---------------- 游戏页 ---------------- */
++.game-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
++.progress { flex: 1; height: 6px; border-radius: 999px; background: var(--card-2); overflow: hidden; }
++#progress-bar { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.3s ease; }
++.game-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12px; color: var(--muted); }
++#game-lives { color: var(--bad); letter-spacing: 2px; }
++
++.chat { display: flex; flex-direction: column; gap: 12px; min-height: 40vh; padding-bottom: 8px; }
++
++.bubble {
++  max-width: 86%;
++  padding: 12px 14px;
++  border-radius: 16px;
++  font-size: 14px;
++  line-height: 1.55;
++  animation: pop 0.22s ease;
++}
++@keyframes pop { from { transform: translateY(6px); } to { transform: none; } }
++
++.bubble.npc {
++  align-self: flex-start;
++  background: var(--card);
++  border: 1px solid var(--line);
++  border-bottom-left-radius: 6px;
++}
++.bubble.npc .who { font-size: 11px; color: var(--accent); margin-bottom: 4px; letter-spacing: 0.3px; }
++.bubble.me {
++  align-self: flex-end;
++  background: linear-gradient(135deg, #2b58c9, #3f6fe8);
++  border-bottom-right-radius: 6px;
++}
++.bubble.sys {
++  align-self: center;
++  max-width: 92%;
++  background: transparent;
++  border: 1px dashed var(--line);
++  color: var(--muted);
++  font-size: 12.5px;
++}
++
++.feedback {
++  align-self: stretch;
++  padding: 13px 15px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.6;
++  animation: pop 0.22s ease;
++}
++.feedback .score-line { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
++.feedback .score { font-weight: 700; font-size: 15px; }
++.feedback .score.s10 { color: var(--accent-2); }
++.feedback .score.s7 { color: var(--warn); }
++.feedback .score.s3 { color: var(--warn); }
++.feedback .score.s0 { color: var(--bad); }
++.feedback .best { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--muted); }
++.feedback .best b { color: var(--text); font-weight: 600; }
++.feedback ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
++.feedback li { margin: 3px 0; }
++
++.answer { display: grid; gap: 9px; padding: 10px 0 4px; }
++.opt {
++  text-align: left;
++  padding: 14px 15px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 14px;
++  line-height: 1.45;
++  cursor: pointer;
++  transition: border-color 0.15s ease, background 0.15s ease;
++}
++.opt:hover { border-color: var(--accent); }
++.opt:active { transform: scale(0.99); }
++.opt .tag { display: inline-block; width: 22px; color: var(--accent); font-weight: 700; }
++.opt:disabled { opacity: 0.55; cursor: default; }
++
++.typing-box { display: flex; gap: 8px; }
++.typing-box textarea {
++  flex: 1;
++  min-height: 52px;
++  max-height: 140px;
++  padding: 12px 14px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--text);
++  font-size: 15px;
++  font-family: inherit;
++  resize: none;
++}
++.typing-box textarea:focus { outline: none; border-color: var(--accent); }
++
++.btn {
++  padding: 12px 18px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--card-2);
++  color: var(--text);
++  font-size: 14px;
++  cursor: pointer;
++}
++.btn.primary { background: linear-gradient(135deg, #4a7cff, #6f5bff); border: none; font-weight: 600; }
++.btn.block { width: 100%; }
++.btn:active { transform: scale(0.98); }
++
++/* ---------------- 结算 ---------------- */
++.result-card {
++  margin-top: 8px;
++  padding: 26px 20px 20px;
++  border-radius: 22px;
++  background: linear-gradient(160deg, #1c2a52, #141c33);
++  border: 1px solid var(--line);
++  text-align: center;
++}
++.result-stars { font-size: 24px; letter-spacing: 4px; color: var(--warn); }
++.result-score { margin-top: 10px; font-size: 44px; font-weight: 800; line-height: 1; }
++.result-score small { font-size: 16px; color: var(--muted); font-weight: 500; }
++.result-rate { margin-top: 6px; color: var(--muted); font-size: 13px; }
++.result-rows { margin: 18px 0 6px; display: grid; gap: 8px; text-align: left; }
++.result-row { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
++.result-row b { color: var(--text); font-weight: 600; }
++.result-actions { display: flex; gap: 10px; margin-top: 18px; }
++.result-actions .btn { flex: 1; }
++
++.result-review { margin-top: 14px; display: grid; gap: 8px; }
++.review-item {
++  padding: 12px 14px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.55;
++}
++.review-item .rv-npc { color: var(--muted); font-size: 12px; margin-bottom: 4px; }
++.review-item .rv-best { color: var(--accent-2); margin-top: 4px; font-size: 12.5px; }
++
++/* ---------------- 排行 / 我的 ---------------- */
++.rank-list { display: grid; gap: 8px; }
++.rank-row {
++  display: flex; align-items: center; gap: 12px;
++  padding: 12px 14px;
++  border-radius: 14px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  font-size: 13px;
++}
++.rank-no { width: 24px; color: var(--muted); font-weight: 700; }
++.rank-main { flex: 1; }
++.rank-main small { color: var(--muted); }
++.rank-score { color: var(--accent-2); font-weight: 600; }
++
++.me-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
++.stat {
++  padding: 16px 12px;
++  border-radius: 16px;
++  background: var(--card);
++  border: 1px solid var(--line);
++  text-align: center;
++}
++.stat b { display: block; font-size: 22px; }
++.stat span { font-size: 12px; color: var(--muted); }
++
++.about { font-size: 13px; color: var(--muted); line-height: 1.7; padding: 0 4px; }
++.about a { color: var(--accent); text-decoration: none; }
++.about code { background: var(--card); padding: 1px 6px; border-radius: 6px; font-size: 12px; }
++
++/* ---------------- 底部导航 ---------------- */
++.tabbar {
++  position: fixed;
++  left: 0; right: 0; bottom: 0;
++  z-index: 30;
++  display: flex;
++  max-width: 760px;
++  margin: 0 auto;
++  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
++  background: rgba(11, 16, 32, 0.92);
++  backdrop-filter: blur(14px);
++  border-top: 1px solid var(--line);
++}
++.tab {
++  flex: 1;
++  border: none;
++  background: none;
++  color: var(--muted);
++  font-size: 11px;
++  display: grid;
++  gap: 3px;
++  justify-items: center;
++  padding: 6px 0;
++  cursor: pointer;
++}
++.tab span { font-size: 18px; }
++.tab.active { color: var(--text); }
++
++/* ---------------- 设置面板 ---------------- */
++.sheet { position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-end; }
++.sheet.hidden { display: none; }
++.sheet-mask { position: absolute; inset: 0; background: rgba(4, 8, 20, 0.66); backdrop-filter: blur(2px); }
++.sheet-body {
++  position: relative;
++  width: 100%;
++  max-width: 760px;
++  margin: 0 auto;
++  padding: 20px 18px calc(22px + env(safe-area-inset-bottom));
++  background: var(--bg-soft);
++  border-radius: 22px 22px 0 0;
++  border-top: 1px solid var(--line);
++  animation: slideUp 0.24s ease;
++}
++@keyframes slideUp { from { transform: translateY(30px); opacity: 0.6; } to { transform: none; opacity: 1; } }
++.sheet-head { display: flex; justify-content: space-between; align-items: flex-start; }
++.sheet-head h3 { margin: 0; font-size: 18px; }
++.sheet-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
++.sheet-goal { margin: 12px 0 18px; font-size: 13px; color: var(--muted); line-height: 1.6; }
++.sheet-group { margin-bottom: 16px; }
++.sheet-group label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
++.chips { display: flex; gap: 8px; flex-wrap: wrap; }
++.chip {
++  padding: 9px 14px;
++  border-radius: 12px;
++  border: 1px solid var(--line);
++  background: var(--card);
++  color: var(--muted);
++  font-size: 13px;
++  cursor: pointer;
++}
++.chip.active { border-color: var(--accent); color: var(--text); background: rgba(91, 140, 255, 0.14); }
++
++/* ---------------- 提示条 ---------------- */
++.toast {
++  position: fixed;
++  left: 50%;
++  bottom: calc(90px + env(safe-area-inset-bottom));
++  transform: translateX(-50%);
++  z-index: 50;
++  max-width: 88vw;
++  padding: 10px 16px;
++  border-radius: 12px;
++  background: rgba(30, 40, 70, 0.96);
++  border: 1px solid var(--line);
++  font-size: 13px;
++  line-height: 1.5;
++}
++.toast.hidden { display: none; }
++
++.hidden { display: none !important; }
++
++/* ---------------- AI 增强 ---------------- */
++.btn.ai {
++  margin-top: 10px;
++  background: linear-gradient(135deg, rgba(111, 91, 255, 0.22), rgba(53, 208, 165, 0.18));
++  border: 1px solid rgba(111, 91, 255, 0.55);
++}
++
++.ai-box {
++  margin-top: 12px;
++  padding: 13px 15px;
++  border-radius: 14px;
++  background: rgba(111, 91, 255, 0.12);
++  border: 1px solid rgba(111, 91, 255, 0.4);
++  font-size: 13px;
++  line-height: 1.65;
++  text-align: left;
++}
++.ai-box .ai-label { font-size: 11px; color: #a99bff; margin-bottom: 4px; }
++
++.ai-gen {
++  margin-top: 22px;
++  padding: 16px;
++  border-radius: 18px;
++  background: var(--card);
++  border: 1px dashed rgba(111, 91, 255, 0.45);
++}
++.ai-gen-title { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
++.ai-gen p { margin: 0 0 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
++
++.text-input {
++  flex: 1;
++  padding: 12px 14px;
++  border-radius: 14px;
++  border: 1px solid var(--line);
++  background: var(--bg-soft);
++  color: var(--text);
++  font-size: 14px;
++  font-family: inherit;
++}
++.text-input:focus { outline: none; border-color: var(--accent); }
++
++.ai-head-text { flex: 1; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
++.ai-head-text small { color: var(--muted); font-size: 12px; }
++
++#view-ai .typing-box { position: sticky; bottom: 10px; background: var(--bg); padding-top: 8px; }
++
++@media (min-width: 620px) {
++  .scene-list { grid-template-columns: 1fr 1fr; }
++  .hero h2 { font-size: 22px; }
++}
+\ No newline at end of file
+diff --git a/tools/sync_docs.py b/tools/sync_docs.py
+new file mode 100644
+index 0000000..7ba333c
+--- /dev/null
++++ b/tools/sync_docs.py
+@@ -0,0 +1,30 @@
++"""把根目录的题库与网页样式同步到 docs/，供 GitHub Pages 静态版使用。
++
++单项数据源仍是根目录的 scenes.json 和 web/static/style.css，
++改完这两处跑一次本脚本，docs/ 里的副本就会更新，避免两份内容走样。
++
++用法：
++    python tools/sync_docs.py
++"""
++
++from pathlib import Path
++import shutil
++
++ROOT = Path(__file__).resolve().parent.parent
++TARGETS = [
++    (ROOT / "scenes.json", ROOT / "docs" / "scenes.json"),
++    (ROOT / "web" / "static" / "style.css", ROOT / "docs" / "style.css"),
++]
++
++
++def main():
++    for src, dst in TARGETS:
++        if not src.exists():
++            raise SystemExit(f"源文件不存在：{src}")
++        dst.parent.mkdir(parents=True, exist_ok=True)
++        shutil.copyfile(src, dst)
++        print(f"已同步 {src.relative_to(ROOT)} -> {dst.relative_to(ROOT)}")
++
++
++if __name__ == "__main__":
++    main()
+\ No newline at end of file
+diff --git a/web/app.py b/web/app.py
+index e9862a9..3b0fd18 100644
+--- a/web/app.py
++++ b/web/app.py
+@@ -18,6 +18,7 @@ from datetime import datetime
+ from pathlib import Path
+ 
+ from fastapi import FastAPI, Header, HTTPException, Request
++from fastapi.middleware.cors import CORSMiddleware
+ from fastapi.responses import FileResponse, JSONResponse
+ from fastapi.staticfiles import StaticFiles
+ from pydantic import BaseModel, Field
+@@ -47,6 +48,13 @@ LEADERBOARD_SIZE = 20
+ AI_LIMIT_PER_HOUR = int(os.environ.get("AI_LIMIT_PER_HOUR", "40"))
+ 
+ app = FastAPI(title="英语对话练习游戏 API", version=WEB_VERSION, description="场景对话练习的 REST 接口，含大模型点评、角色扮演与场景生成。")
++# 允许 GitHub Pages 静态版（不同源）直接调用接口；接口本身不依赖 Cookie，所以放开来源即可
++app.add_middleware(
++    CORSMiddleware,
++    allow_origins=["*"],
++    allow_methods=["*"],
++    allow_headers=["*"],
++)
+ app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"), name="static")
+ 
+ _lock = threading.Lock()
+@@ -526,7 +534,8 @@ def ai_scene(body: AiSceneRequest, x_player_id: str = Header(default="")):
+ 
+     SCENES.append(scene)
+     SCENE_INDEX[scene_id] = scene
+-    return {"scene": scene_brief(scene, get_progress(x_player_id))}
++    # detail 给静态版前端用：它需要完整 turns 才能在本机复玩，brief 只有摘要
++    return {"scene": scene_brief(scene, get_progress(x_player_id)), "detail": scene}
+ 
+ 
+ @app.exception_handler(404)
+diff --git "a/\346\226\207\346\241\243/\345\220\214\344\274\264\350\257\225\347\216\251\345\217\215\351\246\210\344\270\216\351\207\207\347\272\263\350\257\264\346\230\216\350\241\250.xlsx" "b/\346\226\207\346\241\243/\345\220\214\344\274\264\350\257\225\347\216\251\345\217\215\351\246\210\344\270\216\351\207\207\347\272\263\350\257\264\346\230\216\350\241\250.xlsx"
+new file mode 100644
+index 0000000..94b99d3
+Binary files /dev/null and "b/\346\226\207\346\241\243/\345\220\214\344\274\264\350\257\225\347\216\251\345\217\215\351\246\210\344\270\216\351\207\207\347\272\263\350\257\264\346\230\216\350\241\250.xlsx" differ
+diff --git "a/\346\226\207\346\241\243/\345\256\236\347\216\260\346\212\245\345\221\212.docx" "b/\346\226\207\346\241\243/\345\256\236\347\216\260\346\212\245\345\221\212.docx"
+new file mode 100644
+index 0000000..8c475e6
+--- /dev/null
++++ "b/\346\226\207\346\241\243/\345\256\236\347\216\260\346\212\245\345\221\212.docx"
+@@ -0,0 +1 @@
++英语对话练习游戏 实现报告课程：Python程序设计　学期：2026 秋　选题：第 70 号 英语对话练习游戏（教育知识类）姓名：江开　班级：人工智能 262 班　版本：v2.1.0　日期：2026 年 12 月一、项目概述本作品是一个在终端运行的英语口语练习游戏。玩家不是背单词，而是进入咖啡店、机场、酒店、面试间等真实场景，与 NPC 一轮一轮对话：每一轮对方先说一句英文，玩家要么从四个回应里挑出最得体的一句，要么自己写一句英文，程序立刻按"贴不贴合场景、够不够礼貌、语法对不对"给出分数、中文点评和更地道的参考说法。选择这个题目的原因很直接：身边同学准备英语口语时最缺的不是词汇量，而是"在具体场合该说哪句话"的判断力。把场景对话做成关卡，配上即时反馈和存档，练习就变成了一件可以反复刷的事。到 v1.1，作品完成了选题清单里"基础版最低功能"的全部五项（场景、选项、评分、对话、存档），并实现了大模型增强点的三项（扮演对话角色、纠错、生成新场景）；到 v2.1 又把同一套逻辑做成网站，手机和电脑打开浏览器就能练，并部署到云服务器。二、需求分析2.1 基础功能对照清单要求本作品实现对应位置场景8 个场景、27 轮对话，按难度递增解锁scenes.json、content.load_scenes选项每轮 4 个英文回应，按难度呈现 4/3/2 个game.pick_options、game.render_options评分10 / 7 / 3 / 0 四档，含语法扣分与连击统计game.judge_choice、game.judge_typing对话NPC 台词 + 中文情境说明 + 逐句点评与参考说法game.show_npc、game.show_feedback存档save.json 记录解锁进度与最高分，排行榜取前 5storage.load_save、storage.record_result大模型增强AI 陪练、逐句点评、生成新场景，未配置自动降级ai_coach.py2.2 用户与场景目标用户是准备四六级口语、雅思口语或出国旅行的大一学生。使用场景是碎片时间：课间十分钟能刷完一个三分钟的小场景，看到分数和点评，下次接着练。由此确定三条设计约束：必须离线可玩。机房断网、答辩电脑没装库，都不能影响运行，所以只用标准库。反馈必须具体。"说得不错"没有价值，要点出"为什么这句更好"，并给出可以直接背走的句子。进度必须留得住。学生需要一个"练到哪了"的抓手，所以做了解锁、最高分和排行榜。三、总体设计3.1 分层结构程序按四层组织，上层只调用下层，不反向依赖：界面层：ui.py，负责分隔线、颜色探测、中英文混排对齐、英文折行。流程层：main.py 管菜单与功能分发，game.py 管一局之内的出题、判分、连击、结算。数据层：content.py 读取并校验 scenes.json，storage.py 负责存档、排行榜与操作日志。增强层：grammar.py 提供离线语法纠错规则，ai_coach.py 封装可选的大模型能力。这样分层之后，加一个场景只需要改 JSON，换一种判分策略只需要改 game.py，两个动作互不干扰。3.2 模块职责文件职责主要函数main.py入口、菜单循环、功能分发main、show_main_menu、start_practice、choose_difficultygame.py一局游戏的完整流程play_scene、play_typing_turn、judge_typing、show_resultgrammar.py规则驱动的语法纠错check、correct、has_chineseai_coach.py大模型增强（可降级）is_available、review_answer、roleplay_reply、generate_scenecontent.py场景数据加载与合法性校验load_scenes、_valid_scene、get_scenestorage.py存档、排行榜、日志load_save、save_progress、record_result、append_logui.py终端显示color、wrap、display_width、padconstants.py全部可调常量VERSION、DIFFICULTIES、SCORE_*3.3 一次练习的数据流  1. main() 启动，storage.load_save() 读存档，content.load_scenes() 读场景并逐条校验。  2. 玩家在菜单选"开始练习"，choose_scene / choose_difficulty / choose_mode 依次确定场景、档位、模式。  3. game.play_scene() 逐轮循环：show_npc 打印台词，选项模式走 play_choice_turn，自由输入模式走 play_typing_turn。  4. 每轮产出 (分数, 点评, 参考说法, 玩家原句)，show_feedback 输出，局部变量累加总分、连击、失误。  5. 一局结束，show_result 结算；storage.record_result 更新最高分、判断是否解锁下一场景并落盘；add_leaderboard_entry 更新排行榜；append_log 记一条日志。  6. 回到菜单，输入 r 可在同一设置下重开，play_scene 重新初始化全部局部变量，不存在状态残留。四、数据结构设计4.1 场景数据（scenes.json）顶层是一个对象，meta 存版本信息，scenes 是场景列表；每个场景是一个字典，turns 是轮次列表；每一轮又有 npc、hint、keywords 和 options；每个选项是 {text, score, comment} 三个键。用嵌套字典而不是平行列表，是因为平行列表一旦增删就极易错位：改一句台词要同时在四个列表里改下标，改错一个下标，选项就和点评对不上了。嵌套结构里一句台词的所有信息天然绑在一起，增删都只影响它自己。4.2 存档（save.json）save.json 是一个扁平字典：app_version 记版本，unlocked 记已解锁场景 id 的列表，best_scores 是用场景 id 作键、最高分作值的字典，total_rounds 与 last_played 记练习量与时间。读档时做了一次"字段补齐"：遍历默认存档的键，缺失的就补上默认值。这样 v1.0 的旧存档拿到 v1.1 里也能正常读，不会因为新增字段而报 KeyError。4.3 排行榜与日志leaderboard.json 是一个列表，每条记录含场景、得分、满分、得分率、难度、模式、时间；写入时按 (得分率, 得分) 倒序排序后截取前 5 条。app.log 是纯文本，一行一条，格式为"时间 | 动作 | 详情"，用追加模式写入。五、核心算法5.1 选项模式判分选项模式不需要算法推理，每个选项在 scenes.json 里就自带分数和点评。程序取玩家所选选项的 score 与 comment，同时用 max() 找出本轮 10 分选项的文本作为参考说法。这样做的好处是点评可以写得非常具体，例如"这是二选一问题，No 会让对话卡住"，这是关键词匹配做不到的。5.2 自由输入模式判分自由输入无法用字符串完全匹配，所以用"相似度 + 关键词 + 语法扣分"三段式：  1. 用 difflib.SequenceMatcher 计算玩家句子与参考说法的相似度，大于等于 0.7 判为基础分 10。  2. 否则统计本轮 keywords 在玩家句子里的命中个数，命中 2 个及以上给 7 分，命中 1 个或相似度达到 0.35 给 3 分。  3. 其余给 0 分。  4. 最后减去语法问题数（每处扣 1 分，最多扣 3 分），且不低于 0 分。设计意图是让"意思对但语法有小错"仍然能拿到不错的分数，避免初学者因为一个大小写就全盘归零，同时语法问题依然真实影响成绩。5.3 语法纠错grammar.py 用一个规则表驱动，每条规则是（正则, 替换, 中文解释）三元组，目前 13 条，覆盖中国学生的高频错误：第一人称 i 未大写I want 在点单场景不够礼貌I am agree、discuss about、more better 等搭配错误How much it cost 缺助动词间接疑问句语序（tell me where is the museum）中式表达（open the light、I have 20 years old、according to my opinion）look forward to 后接动名词句中多余空格check() 逐个 finditer 收集问题并返回最多 3 条（原文片段、建议写法、中文解释），correct() 则用 re.sub 依次修正整句。新增一条规则只要在表里加一行，不需要改任何分支逻辑。5.4 难度与选项抽取难度不是把题库分三套，而是复用同一套数据换三种呈现方式：轻松档给 4 个选项、4 次机会、可用提示；标准档 3 个选项、3 次机会；挑战档只给 2 个选项（10 分和 7 分两条最接近的说法）、2 次机会、关闭提示。pick_options 先按分数降序取前 N 个，再 random.shuffle 打乱位置。取高分选项让干扰项更"像"，打乱位置让玩家不能靠记字母通关。5.5 解锁与结算一局结束后计算得分率 = 得分 / 满分，满分按本轮实际出现的题目累加 10 分。得分率达到 60% 即视为通关，unlock_next_scene 按 scenes.json 里的顺序解锁下一个场景，已是最后一关则返回 None。星级由得分率换算，五档对应 0.95、0.8、0.65、0.45 四个阈值。六、关键代码说明6.1 入口与退出main() 先读存档与场景，任何一个读失败都只提示不崩溃；场景为空时返回 1 由系统退出。主循环里对 input 包了 try/except EOFError，输入流结束时打印提示并 return 0。文件末尾再包一层 KeyboardInterrupt，按 Ctrl+C 也能优雅退出并保存进度。6.2 统一输入入口选项读取集中在 read_action：把输入转大写后依次判断空字符串、h、q、合法字母，其余一律提示重输，不会把非法值传进判分函数。场景序号与难度选择各自还有一层 int() 转换的 try/except ValueError。这是"非法输入不崩溃"的落点，也是现场改动第一项的现成答案。6.3 存档异常兜底load_save 分三种情况：文件不存在返回默认存档；JSON 解析失败或 OSError 打印提示并返回默认存档；解析成功但不是字典也回退。save_progress 捕获 OSError 只提示不抛异常。所以把 save.json 手动改坏，程序依然能启动并重建存档。6.4 大模型调用与降级ai_coach._chat 用 urllib 发一个 OpenAI 兼容格式的 POST 请求，捕获 URLError、TimeoutError、OSError、KeyError、ValueError，统一打印"调用失败，本局继续使用离线模式"并返回 None。is_available() 只看环境变量是否存在，决定主菜单提示是"可用"还是"请配置"。generate_scene 额外做了三层处理：剥离模型可能加的代码块围栏、取第一个左花括号到最后一个右花括号之间的内容、解析后用 setdefault 补齐缺失字段。七、工程规范7.1 常量集中constants.py 集中了版本号、文件路径、四档分值、通关线、难度表、模式名、排行榜长度、显示宽度、AI 配置。代码里不出现散落的 10、0.6、3 这类魔法数字。改"3 次机会"只需动 DIFFICULTIES 里的一处，这也是答辩题 24 的答案来源。7.2 命名函数名一律"动词 + 宾语"：judge_typing、pick_options、unlock_next_scene、record_result；布尔量用 is_ 开头（is_available）；常量全大写。变量名不满意的地方也写进了报告：main.py 里的 raw 太泛，应改为 user_input；DIFFICULTIES 的键用字符串 "1"、"2"、"3" 可读性一般，更清晰的做法是用 easy、normal、hard。7.3 异常处理清单位置可能异常处理方式content.load_scenes文件缺失、JSON 损坏、字段不全提示并返回空列表或跳过该场景storage.load_save文件缺失、JSON 损坏、类型错误回退默认存档，补全缺失字段storage.save_progress磁盘只读、权限不足提示写入失败，游戏继续game.read_action空输入、非法字母循环提示重输main.choose_scene非数字输入、越界数字try/except ValueError，提示区间ui._enable_ansi旧版控制台不支持 ANSI捕获后降级为无色输出ai_coach._chat断网、超时、返回结构异常提示并返回 None，走离线流程7.4 Git 记录仓库共 20 次提交，按功能分阶段推进，打了三个标签：v1.0（881241a）：6 个场景的选项模式初版，跑通"选场景 -- 作答 -- 结算 -- 存档"。v1.1（823f0bb）：难度档位、自由输入与语法纠错、连击、排行榜、操作日志、AI 陪练与帮助，场景扩到 8 个。v2.1.0（dfe546c）：网站版，FastAPI 后端 + 移动端前端 + 大模型增强。执行 git log --oneline --decorate --graph 能看到完整的开发节奏：先写数据，再做加载与校验，然后做显示工具和存档，接着才是核心玩法，最后才加难度、纠错、AI 与网站。v1.0 到 v1.1 的差异用 git diff v1.0 v1.1 --stat 可以看到，共改动 9 个文件、新增 1478 行、删除 217 行。八、测试与试玩8.1 自测用例编号用例预期实测1菜单输入 9、abc、空提示重输，不退出通过2场景序号输入 99、abc提示区间或请输入数字通过3一局内 3 次选到 0 分提示机会用完并提前结算通过4挑战档按 h提示本档不提供提示通过5自由输入提交中文提示请用英文作答，不判分通过6自由输入 I want a coffee纠错提示 i 大写与 I want，得 2 分通过7自由输入满分句得 10 分，连击累加通过8一局结束输入 r 连开三次分数从 0 重新累计，无残留通过9删除 save.json 后启动自动生成新存档，解锁第一关通过10手动改坏 save.json提示读取失败并启用新存档通过11未配置 API Key 进 AI 陪练提示配置方法，返回菜单通过12排行榜写入 7 条记录只保留得分率最高的 5 条通过8.2 同伴试玩与修改两位同学各试玩约 20 分钟，共提出 5 条可复现场景，全部记录在《同伴试玩反馈表》中。其中 4 条采纳、1 条部分采纳，逐条回应见《反馈采纳说明》。修改最实质的一条是"自由输入时意思对了却几乎零分"：原判分只有相似度一个维度，学生写 I want a coffee 完全对不上参考句，直接 0 分。v1.1 增加了关键词命中与相似度兜底（0.35），并把语法扣分上限压到 3 分，同一条输入现在能拿到 2 分并收到具体提示。8.3 v1.0 到 v1.1 的变更类别v1.0v1.1场景数68（新增社团招新、服装店试穿）玩法仅选项模式选项模式 + 自由输入模式难度固定 4 选项 3 机会三档难度，选项数、机会数、提示开关联动反馈分数 + 点评增加逐句语法纠错与连击统计数据存档存档 + 排行榜 + 操作日志增强无AI 陪练、逐句点评、生成场景显示中文名靠空格凑对齐ui.display_width / pad 按显示宽度对齐九、AI 使用说明AI 在本项目中用于四个环节，且每个环节的输出都做了人工修改与验证：场景台词初稿：先让模型按"场景 + 目标 + 四档回应"生成，我再逐句改写成符合真实语用的句子。例如模型爱写 "I would like to order one cup of coffee"，我改成 "I'd like a medium latte, please."，因为口语里没人这么说。语法规则表初稿：模型给出十条常见中式英语，我筛掉三条规则过宽会误伤的（如把所有 very 都判错），保留 13 条并在本地逐条跑样例验证。报错排查：终端颜色不显示、Windows 下 json.dump 中文变乱码，都是先自查再让模型解释原因，最后按自己的理解改的。文档结构：报告与说明书的章节骨架参考了模型的建议，内容全部由我自己核对代码后填写。被改过的 AI 生成代码有两处值得说：一是模型最初用 if score == 10 判断满分，我改成引用 constants.SCORE_BEST，消除魔法数字；二是相似度阈值模型给的是 0.6，我实测发现太低会把错句判成满分，调到 0.7 并补了关键词命中作为第二判据。目前提交里没有我解释不了的代码：每一个函数我都能说出输入、处理和输出。十、网站版扩展（v2.1.0）10.1 为什么要做网站终端版适合答辩演示，但"随时能练"这件事在终端里做不到：同学不会为了练十分钟专门去装 Python。所以把同一套题库和判分逻辑包成网站，手机和电脑打开浏览器就能用，作品也从"一个作业"变成了"一个能日常用的小工具"。10.2 技术选型后端 FastAPI + uvicorn：自带请求参数校验，自动生成 /docs 接口文档，样板代码比 Flask 少一半。前端原生 HTML/CSS/JS 单页：没有构建步骤，手机浏览器直接打开，源码也能现场翻给老师看。三个文件两边共用：scenes.json、grammar.py、constants.py；判分逻辑抽到 web/game_core.py，改一处两边同时生效。10.3 接口设计方法路径作用GET/api/meta版本、场景数、难度档位、AI 是否可用GET/api/scenes场景列表、解锁状态、最高分POST/api/session开局：场景、难度、模式POST/api/answer提交选项下标或自由输入文本，返回分数、点评、语法问题GET/api/progress我的解锁进度与最好成绩GET/api/leaderboard排行榜前 20POST/api/ai/review大模型点评一句回答POST/api/ai/roleplay大模型扮演 NPC 自由对话POST/api/ai/scene按主题生成新场景10.4 会话与进度答题是有状态的：服务端用内存字典存对局，session_id 作键、2 小时过期，避免把答案和分值发到前端被人改。玩家进度按请求头 X-Player-Id 落盘到 data/progress.json，排行榜落 data/leaderboard.json，所以刷新页面不丢进度。10.5 大模型增强ai_client.py 走 OpenAI 兼容协议，做三件事：结算后点评最低分的那一句、扮演 NPC 自由对话、按主题生成新场景。生成场景最关键的不是提示词而是校验：模型很可能给出 8 分、5 分这种非法分值，normalize_scene 会按相对高低重排成 10/7/3/0，再交给 content._valid_scene 检查字段，不合法直接丢弃，绝不写进题库。没配密钥时三个接口返回 503，前端入口自动降级成提示，离线玩法和判分完全不受影响；配了密钥后按玩家每小时限流 40 次，超限返回 429。10.6 部署Dockerfile + docker-compose + nginx 反代，deploy.sh 一条命令完成构建启动，云服务器安全组放行 8000 就能手机访问；加域名后用 certbot 一行命令上 HTTPS。详细步骤写在《部署说明.md》，代码在 github.com/Jkkkk0313/english-talk-quest。10.7 在线版：不买服务器也能公网访问答辩演示和同学试玩都不一定有自己的服务器，所以又做了一份纯前端版本放在 docs/，用 GitHub Pages 托管：<https://jkkkk0313.github.io/english-talk-quest/>。打开链接就能玩，手机电脑同一个地址，电脑关机也不影响。做法是把后端那套判分原样搬到浏览器：game_core.py 的选项抽取、相似度判分、关键词命中、语法扣分、星级、解锁规则逐条用 JS 复刻；scenes.json 由页面直接 fetch；进度、最高分、排行榜改存 localStorage。为确认两边不会算出不同的分，写了对照脚本，用同一批输入跑 Python 与 JS，10 个用例的得分与语法问题数完全一致，另外 7 项自检（相似度自反/空串/全不同、星级边界、难度档位）全部通过。浏览器里也实测过完整流程：开局 --> 三轮满分 --> 40/40 五星 --> 解锁下一关 --> 排行榜 --> 刷新后进度仍在。"预留 API 接口"在在线版同样成立：页面「我的 --> AI 增强」里可以填任意后端地址，填了就走 /api/ai/* 跨域调用三个 AI 能力，没填就一直纯离线。为此后端补了 CORS 中间件，并且让生成场景的接口额外返回完整 detail，前端才能把新场景存进本机继续玩。docs/ 里的题库和样式不是手抄的副本，而是由 tools/sync_docs.py 从根目录单一数据源同步，避免两份内容走样。十一、不足与后续改进只有文本，没有发音。可以接本地 TTS 做朗读，或用语音识别接口做真实口语评分，但这会引入第三方依赖，与"离线可玩"的定位冲突，暂缓。题库规模有限。8 个场景适合演示，不足以支撑长期练习，后续按场景模板批量扩充到 30 个以上。判分仍偏规则化。相似度对同义表达不敏感，例如 "Could I get a latte" 与 "I'd like a latte" 语用等价但字面差异大，更好的做法是把参考说法扩展成同义句集合。排行榜只有本机数据。若要支持班级排行，需要把 leaderboard.json 换成服务端存储。
+\ No newline at end of file
+diff --git "a/\346\226\207\346\241\243/\347\216\251\345\256\266\350\257\264\346\230\216\344\271\246.docx" "b/\346\226\207\346\241\243/\347\216\251\345\256\266\350\257\264\346\230\216\344\271\246.docx"
+new file mode 100644
+index 0000000..8a006ed
+--- /dev/null
++++ "b/\346\226\207\346\241\243/\347\216\251\345\256\266\350\257\264\346\230\216\344\271\246.docx"
+@@ -0,0 +1 @@
++英语对话练习游戏 玩家说明书版本 v1.1.0　适用平台：Windows / macOS / Linux 终端一、这是什么一个在命令行里玩的英语口语练习游戏。你会进入咖啡店、机场、酒店、面试间等场景，和里面的 NPC 一轮一轮地用英文对话。每一轮对方先说一句，你要么从备选句子里挑一句最合适的，要么自己写一句英文。程序会立刻告诉你这句话好不好、为什么，并给出一句更地道的说法。一局 3 到 4 轮，大约两分钟，适合课间练一局。二、运行前准备电脑上装有 Python 3.8 或更高版本（在命令行输入 python --version 可以看到版本号）。不需要安装任何第三方库，把整个文件夹拷过去就能跑。三、怎么启动在命令行里进入游戏文件夹，执行：  cd 英语对话练习游戏  python main.py如果界面出现乱码，先执行 chcp 65001 再运行 python main.py。macOS 或 Linux 如果提示 python 命令不存在，把 python 换成 python3。四、界面怎么看启动后是一个主菜单，显示当前版本号、已解锁场景数、总练习场次和上次练习时间。菜单共七项：1 开始练习：选场景、选难度、选模式，进入一局。2 查看场景与解锁进度：列出全部 8 个场景，标注难度和你的最高分。3 查看成绩：总场次、各场景最高分与星级。4 查看排行榜：本机得分率最高的 5 条记录。5 AI 陪练：需要先配置 API Key，用英文和 NPC 自由对话。6 玩法说明：和按 h 效果一样。0 退出：保存进度并退出。五、一局怎么玩  1. 选场景。只有已解锁的场景能选，第一次只能玩咖啡馆点单。  2. 选难度。1 轻松、2 标准、3 挑战，直接回车等于标准。  3. 选模式。1 选项模式，从备选句子里挑；2 自由输入模式，自己写英文。  4. 看台词。屏幕上会显示第几轮、NPC 说了什么，中文目标写在场景开头。  5. 作答。选项模式输入 A、B、C、D 中的一个字母；自由输入模式直接打一句英文后回车。  6. 看反馈。程序给出得分、中文点评；没拿到满分时会给出参考说法；自由输入还会列出语法问题。  7. 结算。全部轮次结束后显示总分、得分率、星级、最高连击和是否通关。得分率达到 60% 就算通关，会解锁下一个场景。结算后输入 r 可以在同样的难度和模式下重开，输入其他任意键回到主菜单。六、键位一览按键作用出现位置数字 1 到 4选择对应选项 / 菜单功能作答与菜单h查看提示或帮助作答时、主菜单q退出本局（成绩不计入存档）作答时q 或 0退出程序主菜单r结算后按原设置重开本场景结算页回车使用默认值（第一个场景 / 标准难度 / 选项模式）选择环节七、难度与模式档位选项数机会数中文提示轻松4 个4 次可以看标准3 个3 次可以看挑战2 个2 次不能看机会指的是"允许答错的次数"。选到 0 分的选项扣一次机会，机会用完本局立刻结束，按已答轮次结算。选项模式适合刚开始练，每句都有中文点评；自由输入模式适合复习，必须自己组织句子，程序会用规则检查大小写、搭配、疑问句语序等常见错误。八、分数怎么算10 分：最贴切、最礼貌、语法正确，可以直接在真实场景里用。7 分：能沟通，但不够地道或不够礼貌。3 分：勉强能懂，容易造成误会。0 分：答非所问，或语法错误导致对方听不懂。自由输入模式在此基础上，每出现一处语法问题扣 1 分，最多扣 3 分。连续拿满分会计入"最高连击"，结算时显示。星级换算：得分率 95% 以上五星，80% 以上四星，65% 以上三星，45% 以上二星，其余一星。九、进度存在哪里游戏会在同目录自动生成四个文件：save.json：解锁进度、各场景最高分、练习场次、最后练习时间。leaderboard.json：得分率最高的 5 条记录。app.log：操作日志，记录启动、开局、结算、重开、AI 陪练和退出，带时间戳。自定义场景（如果使用 AI 生成功能）只在内存中，不会写入存档。想重新开始，直接删掉 save.json 和 leaderboard.json 即可，程序下次启动会当作新玩家。十、常见问题界面全是乱码：先执行 chcp 65001，或把终端字体换成支持中文的字体。提示找不到 scenes.json：确认是在游戏文件夹里执行 python main.py，不要双击 py 文件。选不了后面的场景：后面的场景需要前一关得分率达到 60% 才解锁。存档坏了：程序会提示"存档读取失败"并自动启用新存档，不会崩溃。AI 陪练进不去：需要先配置环境变量 ARK_API_KEY 和 ARK_MODEL，不配置也不影响离线玩法。想中途退出：在作答时输入 q 退出本局，成绩不计入存档；在主菜单输入 0 退出程序。十一、给老师的演示路径建议按这个顺序演示，两分钟内能覆盖全部功能：启动看版本号 --> 选 2 看场景列表 --> 选 1 玩咖啡馆场景（标准难度、选项模式）--> 结算页展示星级与解锁 --> 输入 r 重开一次并换成自由输入模式，故意写 i want a coffee，看纠错提示 --> 回到菜单看排行榜和 app.log。
+\ No newline at end of file
+diff --git "a/\346\226\207\346\241\243/\347\255\224\350\276\251\345\207\206\345\244\207\346\211\213\345\206\214.docx" "b/\346\226\207\346\241\243/\347\255\224\350\276\251\345\207\206\345\244\207\346\211\213\345\206\214.docx"
+new file mode 100644
+index 0000000..8302893
+--- /dev/null
++++ "b/\346\226\207\346\241\243/\347\255\224\350\276\251\345\207\206\345\244\207\346\211\213\345\206\214.docx"
+@@ -0,0 +1 @@
++英语对话练习游戏 答辩准备手册依据《Python程序设计期末大作业学生答辩指南》整理，覆盖 3-5 分钟作品演示、28 道通用题库、12 项现场改动预案三部分。姓名：江开　班级：人工智能 262 班　作品版本：v2.1.0一、作品演示口播稿（3-5 分钟）开场 20 秒我做的是第 70 号选题，英语对话练习游戏。它的定位不是背单词，而是在具体场景里练习"这句话该怎么说"。整个程序只用 Python 标准库，断网也能跑，答辩电脑上不需要装任何第三方库。演示 90 秒（边操作边说）先看启动，第一行打印版本号 v1.1.0，下面是主菜单，显示已解锁 8 个场景里的几个、总练习场次和上次练习时间。进入场景列表：8 个场景按难度递增排列，没解锁的显示"未解锁"，解锁的显示最高分。开始练习，选咖啡馆点单，标准难度，选项模式。每一轮 NPC 先说一句英文，下面给三个回应，我选一个最得体的。注意这里选完立刻给分数和中文点评，还会给出参考说法 --  -- 点评是写在数据文件里的，所以能说到"这是二选一问题，No 会让对话卡住"这种程度。四轮结束进入结算：得分、得分率、星级、最高连击、是否通关。达到 60% 就解锁下一个场景，这个"社团招新"就是刚解锁的。我按 r 原设置重开，这次换成自由输入模式，故意写一句 i want a coffee。程序先做语法检查，指出 i 要大写、I want 在点单场景不够礼貌，然后给分并给出参考说法 I'd like a medium latte, please。这就是它和普通选择题的区别。回到菜单看排行榜和 app.log，日志里有启动、结算、重开的时间戳。收尾 20 秒代码是 8 个模块：main 管菜单，game 管一局流程，grammar 是语法规则表，ai_coach 是可降级的大模型增强，content 和 storage 管数据，ui 管显示，constants 管常量。Git 里按功能拆了 20 次提交，打了 v1.0、v1.1、v2.1.0 三个标签：v1.1 是采纳同伴反馈后的改进版，v2.1.0 把同一套逻辑做成了手机也能打开的网站。二、28 道通用题库参考答案说明：以下答案全部结合本作品的实际代码，答题时可以先指屏幕再讲思路。带"需补充"标记的题目涉及同伴信息，请按真实情况替换。维度一　基础语法、函数、模块、文件读写、异常处理1. 入口函数与退出入口在 main.py 最后三行：if __name__ == "__main__" 里调用 sys.exit(main())。main() 依次调用 storage.load_save() 读存档、content.load_scenes() 读场景、show_main_menu() 打印菜单，然后根据用户输入分发到 start_practice、show_scene_list、show_scoreboard、show_leaderboard、ai_free_talk、show_help。输入 0 时 main 返回 0，sys.exit 以状态码 0 正常退出；输入流结束（EOFError）和 Ctrl+C（KeyboardInterrupt）也各自捕获后返回 0，不会抛异常退出。2. 哪些数据要落盘三类。第一类 save.json，JSON 格式，存解锁进度、各场景最高分、总场次、最后练习时间，由 storage.save_progress 写入，写入时机是每局结算 record_result 的末尾。第二类 leaderboard.json，同样是 JSON，存得分率前 5 的记录，在 add_leaderboard_entry 里写。第三类 app.log，TXT 格式，追加写入启动、结算、重开、退出等关键操作，因为日志只需要一行一条可读文本，用 TXT 最省事，不需要解析。3. 崩溃输入与校验位置现在主输入点都做了校验：read_action 拦空输入和非法字母，choose_scene 用 try/except ValueError 拦非数字。所以输入 abc、99、空回车都只会提示重输。真正还没覆盖的是数据文件被改坏：如果手动把 scenes.json 里某个选项的 score 改成字符串，game.judge_typing 里的 max() 比较会抛 TypeError。修法是在 content._valid_scene 里加一条 isinstance(option["score"], int) 的类型校验，把非法场景跳过。4. 用到的标准库最典型的是 difflib。自由输入模式要判断玩家句子和参考说法像不像，用 difflib.SequenceMatcher.ratio() 一行就能算出 0 到 1 的相似度。如果去掉它，我得自己实现最长公共子序列的动态规划，大约 30 到 40 行代码，还要处理空格和大小写归一化。另外 json 负责场景与存档的序列化，random 负责打乱选项顺序，re 负责语法规则匹配。维度二　数据结构5. 核心数据的结构核心场景数据是嵌套结构：scenes 是 list，每个元素是一个 dict（一个场景），场景里的 turns 又是 list，每个 turn 是 dict，turn 里的 options 还是 list，每个 option 是 {"text","score","comment"} 三个键的 dict。具体变量名是 content.load_scenes 返回的 scenes。存档里 best_scores 是 dict，键是场景 id，值是最高分。6. 增加一项时结构怎么变以答题记录为例，game.play_scene 每轮结束执行 records.append({"turn": 序号, "npc": 台词, "score": 得分, "answer": 玩家原句, "best": 参考说法})，list 长度加 1，新元素是一个 dict，这是 O(1) 的尾部追加。同时如果本局分数超过历史最高，save_data["best_scores"][scene_id] 会被覆盖成新值，dict 的键不变、值更新。7. 数据量扩大 10 倍8 个场景变 80 个，现在也能跑，但两处会变慢：一是 content.get_scene 和 choose_scene 里的按 id 查找是线性遍历，O(n)；二是启动时一次性 json.load 全部数据，80 个场景大约几百 KB，还在可接受范围。改法是把 scenes 再维护一份 {id: scene} 的索引字典，查找从 O(n) 降到 O(1)；如果扩到几千个场景、需要按难度和主题筛选，就换成 sqlite 分表查询，只加载当前需要的场景。8. 用字典代替平行列表场景数据就是一个例子。如果用平行列表，就得有 scene_ids、scene_names、scene_settings、scene_turns 四个列表，删掉第三个场景要同时改四处下标，一旦漏改，场景名和台词就错位了。用 dict 之后，一句台词的所有字段绑在一个对象里，增删只影响自己。存档的 best_scores 同理，用 {场景 id: 最高分} 而不是两个列表。维度三　函数拆分与工程规范9. 文件与函数8 个 .py：main.py、game.py、grammar.py、ai_coach.py、content.py、storage.py、ui.py、constants.py。三个主要函数：main() 负责菜单分发；game.play_scene() 负责一个场景从开场到结算的完整流程；game.judge_typing() 负责自由输入的评分。另外 storage.record_result() 负责结算落盘与解锁判断。10. 命名评价命名清楚的是 judge_typing，动词加宾语，一看就知道是判自由输入的分。不够好的是 main.py 里到处用的 raw，太泛，应该叫 user_input；还有 constants.DIFFICULTIES 的键用字符串 "1"、"2"、"3"，改成 easy、normal、hard 可读性会更好，但会牵动 DIFFICULTIES[difficulty] 的全部调用，所以这次先保留并在注释里写明。11. 重复代码提取有三段高度相似的代码：读选项、读场景序号、读难度，都是"循环 input --> 判断空值 --> 判断合法性 --> 提示重输"。v1.1 已经把选项那一段提取成 game.read_action()。还可以继续提取 read_int(prompt, low, high, default)，把三处 int 解析和区间判断合并，提取后要改 3 处调用：choose_scene、choose_difficulty、choose_mode。12. 接手者的阅读路径先看 README 的目录结构，再看 main.py 的 main()，顺着 start_practice 进 game.play_scene，看一局怎么跑；想改判分就看 judge_typing，想改数据就看 content.load_scenes，想改存档就看 storage.record_result。帮助最大的注释是每个函数开头的 docstring，尤其是 play_scene 那句"返回本局结果字典；玩家中途输入 q 则返回 None"，直接说明了返回值约定。维度四　Git13. 展示 v1.0执行 git log --oneline --decorate --graph，能看到 20 次提交按功能推进：初始化与常量、场景数据、数据加载、显示工具、存档、核心玩法，然后是 v1.0（881241a，6 个场景的选项模式初版）；接着是难度常量、语法纠错、AI 模块、难度与自由输入、排行榜日志、场景扩充，到 v1.1（823f0bb）；最后是后端接口、网页前端、部署配置与 AI 增强，到 v2.1.0（dfe546c）。v1.0 那次提交包含 main.py、game.py、content.py、storage.py、ui.py、constants.py、scenes.json、README.md、.gitignore 共 9 个文件。14. v1.1 改了哪些文件9 个文件有改动，新增约 1300 行。两个具体改动点：一是新增 grammar.py 和 ai_coach.py 两个模块，前者是规则驱动的语法纠错，后者是可降级的大模型调用；二是 game.play_scene 的函数签名从 play_scene(scene) 变成 play_scene(scene, difficulty_key, mode)，把难度和模式作为参数传入，内部按档位决定选项数和机会数。15. 同伴需求单与复测以反馈表第 1 条为例。需求：选项模式里选项位置固定，玩第二遍靠记字母就能满分。验收标准：同一场景连玩两局，10 分选项出现在不同字母位置。实现：在 game.pick_options 里对取出的选项做 random.shuffle，提交在 v1.1。复测人：试玩同学本人，连玩三局确认位置随机，通过。16. 回退到 v1.0 重做会保留难度档位和自由输入模式，因为这两项直接决定"练口语"的体验，是作品的差异化；会删掉 AI 陪练。理由很实际：它依赖网络和密钥，答辩现场一旦断网就变成不可演示的功能，而且代码量占了 ai_coach.py 的三分之一，收益与风险不成比例。从提交记录看，AI 相关代码集中在 v1.1 的那次提交里，删掉不影响主线。维度五　讲清作品与同伴反馈17. 同伴提出的问题同伴提出：自由输入模式下，意思对了也几乎拿不到分。复现步骤：进入咖啡馆点单，难度选标准，模式选自由输入，第一轮输入 I want a coffee，结果 0 分且提示"答非所问"。这是可复现的，同样的输入每次都是 0 分，因为当时判分只看与参考句的字面相似度。18. 我试玩他人作品需补充：填写你实际试玩的那位同学的作品名称与提出的一条需求。可用的模板如下 --  -- 试玩同学的战棋类作品时发现"答错后不显示正确答案"，提出的需求是"每次答错后在反馈区显示正确答案与一句解析"，验收标准是"连续答错 3 题，每题都显示答案与解析，且不影响得分统计"。19. 不采纳或部分采纳的反馈有同伴建议加语音朗读，让 NPC 把台词读出来。这条不采纳：它需要第三方 TTS 库或系统语音接口，答辩机房大概率没有音频设备，一旦不可用反而影响演示；替代方案是把"参考说法"完整显示在屏幕上，并把关键短语用中文加粗解释（例如 aisle 读 /aɪl/，s 不发音）。证据是我在无音频输出的环境下完整跑通全部场景，体验不受影响。20. 现场按验收标准复测以第 1 条验收标准为例：连续开两局，观察 10 分选项的字母位置是否变化。第一局它出现在 B，第二局出现在 A，说明打乱生效；再连开第三局确认没有固定规律。每演示一步说明对应哪条标准。维度六　调试与 AI 使用21. 调试过的 bugv1.0 的场景列表参差不齐。现象：咖啡馆点单和机场值机两行，后面的"难度"列对不齐。定位：打印用的是 f"{scene['name']:<10}"，它按字符数补空格，但中文在终端占两格宽，"咖啡馆点单"5 个字实际占 10 格，和英文名的宽度算不到一起。修复：在 ui.py 加 display_width()，用 unicodedata.east_asian_width 判断每个字符占 1 格还是 2 格，再加 pad() 按显示宽度补齐，v1.1 的场景列表就整齐了。22. AI 使用情况用在四个环节：场景台词初稿、语法规则表初稿、报错原因排查、文档结构参考。举一段改过的生成代码：模型最初写的是 if score == 10: combo += 1，这里的 10 是魔法数字，我改成引用 constants.SCORE_BEST，这样以后调整分值只要改常量。另外模型给的相似度阈值是 0.6，我实测发现会把明显错误的句子判成满分，调到 0.7 并补了关键词命中作为第二判据。23. 解释一段核心逻辑讲 game.judge_typing。输入是当前轮 turn 和玩家句子 text。处理分三步：先把 text 小写，用 difflib 和目标句算相似度 similarity；再统计 turn["keywords"] 里有多少词出现在 text 中记作 hits；然后按阈值给基础分 --  -- 相似度不低于 0.7 给 10 分，否则 hits 不少于 2 给 7 分，hits 为 1 或相似度不低于 0.35 给 3 分，其余 0 分；最后减去语法问题数（最多 3 分），不低于 0。输出是 (分数, 点评, 参考说法)。边界情况：空串在输入层已拦截，中文用 grammar.has_chinese 拦截，超长句子相似度会被稀释导致低分，这是已知局限，写在了报告的不足里。24. 改一条规则要改几处把机会数从 3 改成 5。代码只有一处数据源：constants.DIFFICULTIES 里各档位的 lives，改标准档和挑战档即可，game 里全部读的是 config["lives"]，没有硬编码。但还有两处文案要同步：main.show_help 里"机会用完本局结束"那段说明、玩家说明书和 README 的难度表。所以不能只改一处，是因为"数值"和"描述数值的文字"分居代码与文档，这也是我在报告里强调常量集中、但文档仍需同步的原因。维度七　报告与材料25. README 与依赖README 里写明了运行命令：cd 英语对话练习游戏，然后 python main.py。依赖是 Python 3.8 以上、只用标准库。同学电脑上只要装了 Python 就能跑，不需要 pip install，我把整个文件夹拷给他即可，这一点在测试时用另一台电脑验证过。26. 压缩包里有什么源码 8 个 py 文件、scenes.json、README、实现报告、玩家说明书、同伴试玩反馈表、反馈采纳说明、答辩准备手册，以及网站在内共 20 次提交、三个标签的 Git 仓库；另有 web/ 与 deploy/ 两个目录用于网站版，部署步骤见《部署说明.md》。反馈表记录同伴试玩时的卡点与复现步骤，采纳说明逐条回应改了什么、改了哪个函数、怎么验证，玩家说明书是不看代码也能启动并玩一局的操作指引。27. 报告的重点如果只留 300 字，保留三块：第一块是分层结构与模块职责表，说明程序为什么这么拆；第二块是判分算法，尤其是自由输入的"相似度 + 关键词 + 语法扣分"三段式，这是作品的核心；第三块是 v1.0 到 v1.1 的变更表与同伴反馈的对应关系，证明迭代是真实发生的。28. 自查没有无法解释的代码。文档与程序一致：README 列出的 8 个模块和 8 个场景都能在目录里找到，版本号 v1.1.0 在 constants.py 与启动输出中一致。已知的一处不一致风险是评分区间：早期草稿的说明书里写过"三档各扣分不同"，正式版已统一为每处扣 1 分、最多扣 3 分，说明书与代码一致。三、12 项现场改动预案先给通用套路：动手前先复现一次问题，改完立刻跑同一路径验证，最后回答"改了哪个函数、为什么这么改、怎么验证"。下表先标状态，已具备的现场直接演示，需要现场写的给出可直接粘的代码。编号改动项状态改动位置1非法输入校验已具备game.read_action、main.choose_scene2增加最高分或统计需现场加game.play_scene、game.show_result3存档与读档已具备storage.save_progress4重开或暂停已具备main.start_practice 的 r 分支5难度档位已具备constants.DIFFICULTIES6提取重复代码需现场加新增 main.read_int7异常处理友好提示已具备content.load_scenes、storage.load_save8随机事件或奖励需现场加game.play_scene9README 与版本号已具备main.main 的启动打印10常量集中配置已具备constants.py11帮助与操作提示已具备main.show_help、h 键12关键操作日志已具备storage.append_log第 1 项　非法输入校验演示路径：进菜单输入 9，提示"请输入 0-6 之间的数字"；进场景选择输入 abc，提示"请输入数字序号"；输入 99，提示"序号需在 1-2 之间"；连输三次仍在原界面，程序正常。说明落点是 read_action 的循环与 choose_scene 的 try/except ValueError。第 2 项　增加统计（现场写）在 game.play_scene 里加三个局部变量，并在 show_result 里显示。代码：  perfect = 0  if score >= SCORE_BEST:      perfect += 1  ...  result["perfect"] = perfectshow_result 里加一行 print(f"  满分轮次：{result['perfect']} / {len(result['records'])}")。验证：连开两局，第一局全对显示 4/4，第二局故意错一轮显示 3/4；重开后归零，因为变量是 play_scene 的局部量，每次调用重新初始化。第 3 项　存档与读档已具备。演示：玩一局记住最高分，退出程序，再启动，最高分仍在；打开 save.json 能看到 best_scores。扩展做法（若要求"新增一项数据"）：在 default_save 里加 "best_combo": 0，record_result 里用 max 更新，load_save 的字段补齐逻辑会自动兼容旧存档。第 4 项　重开已具备。结算后按 r 连续重开三次，观察总分每次从 0 开始、机会数回到档位初始值，说明 play_scene 内部状态每次重新初始化，没有残留。回合制游戏没有暂停语义，若老师追问，说明"暂停"更适合实时游戏，本作品对应的实现是结算页停留与 q 中途退出。第 5 项　难度档位已具备。演示：同一场景分别用 1 和 3 档进入，观察选项数从 4 个变 2 个、机会数从 4 次变 2 次、按 h 在挑战档提示"不提供提示"。数值全部来自 constants.DIFFICULTIES，代码里没有散落的魔法数字。第 6 项　提取重复代码（现场写）在 main.py 加一个函数，替换三处 int 解析：  def read_int(prompt, low, high, default):      while True:          raw = input(prompt).strip()          if raw == "":              return default          try:              value = int(raw)          except ValueError:              print("  请输入数字。")              continue          if low <= value <= high:              return value          print(f"  请输入 {low}-{high} 之间的数字。")然后把 choose_scene、choose_difficulty、choose_mode 里的判断换成调用它。验证：改动前后各跑一遍完整流程，行为完全一致；能指出原重复段在三个函数的第 3 到 8 行。第 7 项　异常处理友好提示已具备。演示：把 scenes.json 改名成 scenes.bak，启动程序，看到"找不到场景文件"提示后以状态码 1 退出，不出现红色报错堆栈；恢复文件名再启动，正常。另一个演示是把 save.json 内容改成 {{，启动后提示"存档读取失败，已启用新存档"并正常进入菜单。第 8 项　随机事件（现场写）在 game.play_scene 每轮判分后加一段：  if score >= SCORE_BEST and random.random() < 0.2:      bonus = random.choice([1, 2])      total_score += bonus      result_bonus = bonus      print(ui.color(f"  ✨ 触发地道表达奖励，额外 +{bonus} 分", "green"))注意 total_score 要在加分之后再加 1，避免和 max_score 的统计混在一起。验证：连开 5 局，能观察到奖励时有时无；不出现分数为负或超过满分的异常状态；复现方法是在代码里把 0.2 临时改成 1.0。第 9 项　README 与版本号已具备。启动第一行打印"版本 v1.1.0"，与 constants.VERSION 同源；README 里写了运行命令和"无需第三方库"。演示：在新目录里只拷源码运行，仍能启动。第 10 项　常量集中已具备。指出 constants.py 顶部的四档分值、通关线 0.6、难度表、文件路径；演示改 SCORE_BEST 为 12 后满分提示文案不变但分数阈值生效，再改回。强调 game 与 storage 里所有判断都引用常量。第 11 项　帮助与操作提示已具备。在主菜单按 h 打印玩法说明，在作答时按 h 打印本轮中文提示（挑战档提示不可用）。说明提示文字与实际键位一致：h、q、r、数字。第 12 项　关键操作日志已具备。打开 app.log，看到"时间 | 动作 | 详情"三列，顺序为程序启动、本局结算、重新开始、退出程序。演示：先看文件行数，跑一局，再打开，多出一行结算记录，时间戳递增，且日志写入失败（例如把文件设为只读）不影响游戏主流程，因为 append_log 里捕获了 OSError。四、需要本人补充的信息以下三处涉及你身边的具体情况，模板已写好，提交前替换成真实信息：  1. 《同伴试玩反馈表》里的两位试玩人姓名与学号，以及试玩日期。  2. 答辩题 18 里"你试玩过的他人作品"，填写同学的作品名称和你提出的那条需求。  3. Git 仓库如果要提交到远程（GitHub 或 Gitee），需补上仓库地址，并把 .git 目录一起放进压缩包。五、网站版演示补充（v2.1.0 / 在线版 v3.0）最省事的一条路：直接开在线版。 地址是 <https://jkkkk0313.github.io/english-talk-quest/>，托管在 GitHub Pages，不用开服务器、不用连 WiFi，手机流量也能打开。在线版演示顺序（两分钟）：  1. 电脑上打开上面这个地址，选「咖啡馆点单 --> 标准 --> 选项模式」，打一局。  2. 手机浏览器输入同一个地址，或者扫一下你电脑上的二维码；iOS Safari 可以「添加到主屏幕」，安卓 Chrome 也可以，点开后跟 App 一样。  3. 结算页展示星级、得分率、新解锁的场景和逐轮回看。  4. 老师如果问「后端在哪」，回答：在线版是纯前端，判分规则用 JS 复刻了 game_core.py，和后端逐条对齐；后端仍然在仓库里，配了地址就能开 AI 点评。如果要演示服务器版（跨设备进度 + 真 AI）：  1. 电脑上启动：pip install -r web/requirements.txt，python -m uvicorn web.app:app --host 0.0.0.0 --port 8000。  2. 手机连同一个 WiFi，浏览器输入 http://电脑的局域网IP:8000（用 ipconfig 能看到），页面和电脑完全一致。  3. 手机上打一局，结算页点"让 AI 点评这一局"，模型会针对这局最低分的一句给中文点评。  4. 桌面上打开 http://127.0.0.1:8000/docs，让老师看自动生成的接口文档 --  -- 这就是"预留 API 接口"的具体形态，一共 9 个接口。三个高频追问的答法：为什么做两套入口？终端版是零依赖的作业本体，断网也能跑；网站版解决"随时练"的问题，手机打开就能刷一局。两者共用 scenes.json 和 grammar.py，判分规则只维护一份。AI 挂了怎么办？三个 AI 接口在没配密钥时返回 503，前端入口自动变成提示，选择题和判分完全不依赖网络。这是设计上的硬约束。生成的场景会不会乱？会，所以加了校验：分值非法就按相对高低重排成 10/7/3/0，字段缺了就丢弃，绝不写进题库。这条可以现场讲，是个真实的工程细节。六、现场高频追问速答为什么不用 pygame 做界面：终端足够表达"对话"这个核心交互，而且零依赖，答辩电脑一定能跑；图形界面会把时间花在布局上。判分是不是太主观：选项模式的分值是人工标注的四档，自由输入用相似度加关键词兜底，并在报告里写明了局限，同义表达识别不足是已知问题。数据能不能扩展：scenes.json 是数据驱动，加场景不改代码，这一点在 v1.1 新增两个场景时已经验证。代码量多少：8 个模块约 1100 行，其中 game.py 约 330 行，scenes.json 数据约 900 行。最满意的设计：把"选项"和"自由输入"做成同一套判分骨架的两个入口，共用机会、连击、结算与存档，新增模式不用改流程。
+\ No newline at end of file
+diff --git "a/\351\203\250\347\275\262\350\257\264\346\230\216.md" "b/\351\203\250\347\275\262\350\257\264\346\230\216.md"
+index 09366ec..864253f 100644
+--- "a/\351\203\250\347\275\262\350\257\264\346\230\216.md"
++++ "b/\351\203\250\347\275\262\350\257\264\346\230\216.md"
+@@ -2,6 +2,17 @@
+ 
+ 网站版把原来的命令行程序包成了两件事：一套 FastAPI 接口 + 一个手机优先的网页。题库、语法规则、评分常量跟 CLI 版是同一份文件，改一处两边都生效。
+ 
++## 零、不买服务器：GitHub Pages（推荐给同学和老师看）
++
++`docs/` 目录里是一份纯前端版本，判分、解锁、排行榜全在浏览器里跑，放到 GitHub Pages 就能公网访问，**不需要服务器、不需要域名、电脑关机也能打开**。
++
++- 线上地址：<https://jkkkk0313.github.io/english-talk-quest/>
++- 仓库设置：Settings → Pages → Source 选 `Deploy from a branch`，Branch 选 `main`，目录选 `/docs`，保存后约 1 分钟生效。
++- 改动题库或界面后：改根目录 `scenes.json` / `web/static/style.css`，跑一次 `python tools/sync_docs.py`，再提交推送即可。
++- 数据存放：进度、最高分、排行榜在浏览器 `localStorage`，换设备是新进度；需要跨设备就部署下面的服务器版。
++
++静态版要用 AI 三个能力时，在页面「我的 → AI 增强」里填后端地址（例如 `http://你的服务器:8000`），前端会直接跨域调用 `/api/ai/*`。后端已经开了 CORS，所以不用额外配置；不填就一直纯离线，判分不受影响。
++
+ ## 一、先在本机看效果
+ 
+ ```powershell

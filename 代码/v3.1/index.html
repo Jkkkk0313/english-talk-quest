@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<meta name="description" content="英语对话练习游戏：咖啡馆点单、机场值机、面试、看病等 8 个真实场景，纯离线判分，手机电脑都能玩。">
+<title>英语对话练习 · English Talk Quest</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">ETQ</span>
+    <div class="brand-text">
+      <h1>英语对话练习</h1>
+      <p id="subtitle">English Talk Quest</p>
+    </div>
+  </div>
+  <button id="btn-help" class="icon-btn" aria-label="玩法说明">?</button>
+</header>
+
+<main id="app">
+
+  <!-- 首页：场景列表 -->
+  <section id="view-home" class="view">
+    <div class="hero">
+      <h2>在真实场景里练一句能说出口的话</h2>
+      <p>点单、值机、面试、看病…… 选一句回应，立刻知道好在哪、差在哪。</p>
+      <div class="hero-stats" id="hero-stats"></div>
+    </div>
+    <div class="section-title"><span>选择场景</span><span class="tip">通关线 60%</span></div>
+    <div id="scene-list" class="scene-list"><div class="skeleton"></div></div>
+
+    <div class="ai-gen">
+      <div class="ai-gen-title">🤖 AI 生成新场景</div>
+      <p>写一个主题，模型按同样的数据结构生成 3 轮对话，生成后直接进题库。需要先在「我的 → AI 接入设置」里填好接口与密钥。</p>
+      <div class="typing-box">
+        <input id="ai-theme" class="text-input" placeholder="例如：在药店买感冒药" autocomplete="off">
+        <button id="btn-ai-scene" class="btn ai">生成</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 游戏页 -->
+  <section id="view-game" class="view hidden">
+    <div class="game-head">
+      <button id="btn-quit" class="icon-btn" aria-label="退出本局">←</button>
+      <div class="progress"><div id="progress-bar"></div></div>
+      <div class="game-meta">
+        <span id="game-score">0 分</span>
+        <span id="game-lives">❤❤❤</span>
+      </div>
+    </div>
+    <div id="chat" class="chat"></div>
+    <div id="answer-area" class="answer"></div>
+  </section>
+
+  <!-- 结算页 -->
+  <section id="view-result" class="view hidden">
+    <div class="result-card">
+      <div class="result-stars" id="result-stars">★★★★★</div>
+      <div class="result-score"><span id="result-score">0</span><small id="result-full">/ 40</small></div>
+      <div class="result-rate" id="result-rate">得分率 0%</div>
+      <div class="result-rows" id="result-rows"></div>
+      <div class="result-actions">
+        <button id="btn-again" class="btn primary">再来一局</button>
+        <button id="btn-back" class="btn">换个场景</button>
+      </div>
+      <button id="btn-ai-review" class="btn ai block">🤖 让 AI 点评这一局</button>
+      <div id="result-ai" class="ai-box hidden"></div>
+    </div>
+    <div class="result-review" id="result-review"></div>
+  </section>
+
+  <!-- AI 自由对话 -->
+  <section id="view-ai" class="view hidden">
+    <div class="game-head">
+      <button id="btn-ai-back" class="icon-btn" aria-label="返回">←</button>
+      <div class="ai-head-text">
+        <b id="ai-scene-name">自由对话</b>
+        <small id="ai-scene-npc"></small>
+      </div>
+    </div>
+    <div id="ai-chat" class="chat"></div>
+    <div class="typing-box">
+      <textarea id="ai-input" rows="2" placeholder="用英文说一句，AI 会以角色身份接话"></textarea>
+      <button id="btn-ai-send" class="btn primary">发送</button>
+    </div>
+  </section>
+
+  <!-- 排行榜 -->
+  <section id="view-rank" class="view hidden">
+    <div class="section-title"><span>本机排行榜</span><span class="tip">按得分率取前 20</span></div>
+    <div id="rank-list" class="rank-list"></div>
+  </section>
+
+  <!-- 我的 -->
+  <section id="view-me" class="view hidden">
+    <div class="section-title"><span>我的进度</span></div>
+    <div id="me-stats" class="me-stats"></div>
+
+    <div class="section-title"><span>AI 接入设置</span></div>
+    <div class="settings-card">
+      <div class="field">
+        <label>模型<small>model</small></label>
+        <input id="cfg-model" autocomplete="off" spellcheck="false" placeholder="doubao-seed-1-6-250615">
+      </div>
+      <div class="field">
+        <label>温度 temperature</label>
+        <input id="cfg-temp" autocomplete="off" inputmode="decimal" placeholder="0.3">
+      </div>
+      <div class="field">
+        <label>超时（秒）</label>
+        <input id="cfg-timeout" autocomplete="off" inputmode="numeric" placeholder="30">
+      </div>
+      <div class="field">
+        <label>API 密钥<small>留空则不修改已保存的密钥</small></label>
+        <input id="cfg-key" type="password" autocomplete="off" spellcheck="false" placeholder="ark-...">
+      </div>
+      <div class="field">
+        <label>接口地址<small>填方舟等 chat/completions 地址则直接调用；填自己部署的 FastAPI 根地址（如 http://1.2.3.4:8000）则走后端</small></label>
+        <input id="cfg-endpoint" autocomplete="off" spellcheck="false" placeholder="https://ark.cn-beijing.volces.com/api/v3/chat/completions">
+      </div>
+      <button id="btn-save-ai" class="btn-amber">保存设置</button>
+      <p id="ai-state" class="settings-hint">接入设置尚未保存，当前为纯离线模式。</p>
+    </div>
+
+    <div class="section-title"><span>关于</span></div>
+    <div class="about">
+      <p>GitHub Pages 静态版 v3.1 · 纯前端，没有后端也能完整玩；题库来自 scenes.json，判分规则与 FastAPI 版一致。</p>
+      <p>进度、最高分、排行榜都存在本机浏览器（localStorage），换设备会是一份新进度。</p>
+      <p>接口：<code>GET /api/meta</code>、<code>POST /api/session</code>、<code>POST /api/answer</code>、<code>POST /api/ai/*</code>，详见仓库《部署说明.md》。</p>
+      <p class="version-link">历史版本：<a href="versions/v3.0/index.html">v3.0（改动前界面）</a>　·　<a href="../README.md">项目说明</a></p>
+    </div>
+  </section>
+
+</main>
+
+<nav class="tabbar">
+  <button class="tab active" data-view="home"><span>🎯</span>练习</button>
+  <button class="tab" data-view="rank"><span>🏆</span>排行</button>
+  <button class="tab" data-view="me"><span>👤</span>我的</button>
+</nav>
+
+<!-- 开始前的设置面板 -->
+<div id="sheet" class="sheet hidden">
+  <div class="sheet-mask"></div>
+  <div class="sheet-body">
+    <div class="sheet-head">
+      <div>
+        <h3 id="sheet-title">咖啡馆点单</h3>
+        <p id="sheet-sub">At the Coffee Shop</p>
+      </div>
+      <button id="sheet-close" class="icon-btn">✕</button>
+    </div>
+    <p class="sheet-goal" id="sheet-goal"></p>
+    <button id="btn-ai-chat" class="btn ai block">🤖 和 NPC 自由聊（AI 扮演）</button>
+    <div class="sheet-group">
+      <label>难度</label>
+      <div class="chips" id="chips-difficulty"></div>
+    </div>
+    <div class="sheet-group">
+      <label>模式</label>
+      <div class="chips" id="chips-mode">
+        <button class="chip active" data-mode="choice">选项模式</button>
+        <button class="chip" data-mode="typing">自由输入</button>
+      </div>
+    </div>
+    <button id="btn-start" class="btn primary block">开始练习</button>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
