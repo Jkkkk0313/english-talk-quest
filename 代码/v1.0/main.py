@@ -9,6 +9,13 @@
 
 import sys
 
+# 兼容 PyCharm / Windows GBK 控制台：编码不了的字符（如 emoji）降级成 ?，避免 UnicodeEncodeError。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import content
 import game
 import storage

@@ -7,3 +7,8 @@ app.log
 web/data/
 deploy/data/
 deploy/.env
+
+# PyCharm：只提交运行配置，其余本地设置不入库
+.idea/*
+!.idea/runConfigurations/
+!.idea/runConfigurations/*.xml
