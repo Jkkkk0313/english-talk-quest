@@ -3,3 +3,7 @@ __pycache__/
 save.json
 leaderboard.json
 app.log
+# 网站版运行数据与密钥
+web/data/
+deploy/data/
+deploy/.env
