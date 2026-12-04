@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -47,6 +48,13 @@ LEADERBOARD_SIZE = 20
 AI_LIMIT_PER_HOUR = int(os.environ.get("AI_LIMIT_PER_HOUR", "40"))
 
 app = FastAPI(title="英语对话练习游戏 API", version=WEB_VERSION, description="场景对话练习的 REST 接口，含大模型点评、角色扮演与场景生成。")
+# 允许 GitHub Pages 静态版（不同源）直接调用接口；接口本身不依赖 Cookie，所以放开来源即可
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.mount("/static", StaticFiles(directory=Path(__file__).resolve().parent / "static"), name="static")
 
 _lock = threading.Lock()
@@ -526,7 +534,8 @@ def ai_scene(body: AiSceneRequest, x_player_id: str = Header(default="")):
 
     SCENES.append(scene)
     SCENE_INDEX[scene_id] = scene
-    return {"scene": scene_brief(scene, get_progress(x_player_id))}
+    # detail 给静态版前端用：它需要完整 turns 才能在本机复玩，brief 只有摘要
+    return {"scene": scene_brief(scene, get_progress(x_player_id)), "detail": scene}
 
 
 @app.exception_handler(404)
